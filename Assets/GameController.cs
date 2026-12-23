@@ -1,0 +1,735 @@
+using UnityEngine;
+using System.Collections.Generic;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+
+public class GameController : MonoBehaviour
+{
+    public enum PlayerTool
+    {
+        GreenPaint, // Reward (+)
+        RedPaint,   // Penalty (-)
+        Obstacle,   // Walkable toggle
+        Clear,      // Reset node values
+        MoveTarget  // Move destination target
+    }
+
+    [Header("Configuración del Juego")]
+    public PlayerTool activeTool = PlayerTool.Obstacle;
+    public int maxBattery = 100;
+    public int currentBattery;
+    
+    [Header("Recompensas de Pintura")]
+    [Tooltip("Incentivo base de atracción (verde). 15 = guía suave sin secuestrar la política.")]
+    public float positiveIncentive = 15f;
+    [Tooltip("Castigo base de repulsión (rojo).")]
+    public float negativeIncentive = -15f;
+    [Tooltip("Radio en celdas para efecto de área del hechizo. 1 = solo la celda clickeada y sus vecinos inmediatos.")]
+    public int spellRadius = 1;
+    [Tooltip("Factor de decaimiento por distancia (1/d^falloff). Mayor = más concentrado en el centro.")]
+    public float spellFalloff = 2.0f;
+    [Tooltip("Cuánto se reduce el incentivo por paso del agente (decaimiento temporal). 0 = permanente.")]
+    public float spellDecayPerStep = 4f;
+
+    [Header("Referencias Principales")]
+    public Grid2D grid;
+    public QLearningAgent qlAgent;
+    public Unit unit;
+    public Transform target; // El tesoro
+
+    [Header("Niveles (Data-Driven)")]
+    public LevelDefinition[] levelDefinitions;
+    public int currentLevelIndex = 0;
+
+    [Header("Siguiente Nivel")]
+    [Tooltip("Escribe el nombre de la escena del siguiente nivel.")]
+    public string nextSceneName;
+
+    [HideInInspector] public bool laserActive = true;
+    [HideInInspector] public bool victoryAchieved = false;
+    
+    private Vector2Int pressurePlateCoords = new Vector2Int(-1, -1);
+    private List<Vector2Int> laserCoords = new List<Vector2Int>();
+
+    private static GameController instance;
+    public static GameController Instance => instance;
+
+    private void Awake()
+    {
+        if (instance == null) instance = this;
+        else Destroy(gameObject);
+
+        if (grid == null)   grid   = FindFirstObjectByType<Grid2D>();
+        if (qlAgent == null) qlAgent = FindFirstObjectByType<QLearningAgent>();
+        if (unit == null)   unit   = FindFirstObjectByType<Unit>();
+
+        // Forzar modo QLearning ANTES de que Unit.Start() se ejecute
+        if (unit != null)
+        {
+            unit.aiMode = Unit.AiMode.QLearning;
+            if (unit.GetComponent<AgentView>() == null)
+            {
+                unit.gameObject.AddComponent<AgentView>();
+            }
+        }
+    }
+
+    private void Start()
+    {
+        // Asegurar que exista MainMenuController en la escena de forma automática
+        if (FindFirstObjectByType<MainMenuController>() == null)
+        {
+            GameObject menuObj = new GameObject("MainMenuManager");
+            menuObj.AddComponent<MainMenuController>();
+        }
+
+        // Asegurar que exista SoundManager (música 8-bit y SFX procedurales)
+        if (SoundManager.Instance == null)
+        {
+            new GameObject("SoundManager").AddComponent<SoundManager>();
+        }
+
+        // Asegurar que ShaderController esté adjunto a la cámara principal
+        if (Camera.main != null && Camera.main.GetComponent<ShaderController>() == null)
+        {
+            Camera.main.gameObject.AddComponent<ShaderController>();
+        }
+
+        if (string.IsNullOrEmpty(nextSceneName) && DungeonLevelBuilder.Instance != null)
+        {
+            if (levelDefinitions == null || levelDefinitions.Length == 0)
+            {
+                levelDefinitions = Resources.LoadAll<LevelDefinition>("Levels");
+            }
+            LoadCurrentLevel();
+        }
+        else
+        {
+            ResetGame();
+        }
+    }
+
+    public void LoadCurrentLevel()
+    {
+        // Garantía: si no hay definiciones, crearlas en memoria en este momento
+        if (levelDefinitions == null || levelDefinitions.Length == 0)
+        {
+            levelDefinitions = Resources.LoadAll<LevelDefinition>("Levels");
+        }
+        if (levelDefinitions == null || levelDefinitions.Length == 0)
+        {
+            levelDefinitions = DungeonLevelBuilder.CreateFallbackLevels();
+            Debug.LogWarning("[GameController] No se encontraron LevelDefinition assets. Usando niveles integrados.");
+        }
+
+        if (levelDefinitions != null && levelDefinitions.Length > currentLevelIndex)
+        {
+            LevelDefinition lvlDef = levelDefinitions[currentLevelIndex];
+            if (qlAgent != null && lvlDef.learningConfig != null)
+            {
+                qlAgent.config = lvlDef.learningConfig;
+                qlAgent.levelDefinition = lvlDef;
+            }
+            Debug.Log($"<color=cyan>[Nivel {currentLevelIndex}] Cargando: {lvlDef.displayName}</color>");
+            if (unit != null && JuiceManager.Instance != null)
+            {
+                JuiceManager.Instance.ShowSpeechBubble(unit.transform, $"{lvlDef.displayName}", 3.0f);
+            }
+        }
+        // Ocultar la ruta y flechas por defecto al iniciar cada nivel
+        GridVisualizer.arcaneVisionActive = false;
+        GridVisualizer.policyArrowsActive = false;
+        DungeonLevelBuilder.Instance.BuildProceduralLevel(currentLevelIndex);
+    }
+
+    public void LoadNextLevel()
+    {
+        CancelInvoke(nameof(LoadNextLevel));
+        if (levelDefinitions == null || levelDefinitions.Length == 0) return;
+
+        currentLevelIndex++;
+        if (currentLevelIndex >= levelDefinitions.Length)
+        {
+            currentLevelIndex = 0; // O mostrar pantalla de fin de juego
+            Debug.Log("<color=yellow>¡Todos los niveles completados! Reiniciando desde el primero...</color>");
+        }
+
+        LoadCurrentLevel();
+    }
+
+    public void LoadPreviousLevel()
+    {
+        CancelInvoke(nameof(LoadNextLevel));
+        if (levelDefinitions == null || levelDefinitions.Length == 0) return;
+
+        currentLevelIndex--;
+        if (currentLevelIndex < 0)
+        {
+            currentLevelIndex = levelDefinitions.Length - 1;
+        }
+
+        LoadCurrentLevel();
+    }
+
+    public string GetCurrentLevelDisplayName()
+    {
+        if (levelDefinitions != null && currentLevelIndex >= 0 && currentLevelIndex < levelDefinitions.Length)
+        {
+            var lvl = levelDefinitions[currentLevelIndex];
+            if (lvl != null && !string.IsNullOrEmpty(lvl.displayName))
+                return lvl.displayName;
+        }
+        return $"Mazmorra #{currentLevelIndex + 1}";
+    }
+
+
+
+    // ── Watchdog: detecta mago atascado ─────────────────────────────────
+    private Vector3  _lastUnitPos;
+    private float    _stuckTimer = 0f;
+    private const float STUCK_THRESHOLD = 3.5f; // segundos quieto = atascado
+
+    private void Update()
+    {
+        HandleMouseInput();
+
+        // Watchdog: si el mago lleva STUCK_THRESHOLD segundos en la misma posicion, reiniciar
+        // Solo actúa cuando el mago ya está en movimiento (no esperando Espacio ni en victoria)
+        if (unit != null && currentBattery > 0 && !unit.waitingForStart && !victoryAchieved)
+        {
+            if (Vector3.Distance(unit.transform.position, _lastUnitPos) > 0.01f)
+            {
+                _lastUnitPos  = unit.transform.position;
+                _stuckTimer   = 0f;
+            }
+            else
+            {
+                _stuckTimer += Time.deltaTime;
+                if (_stuckTimer >= STUCK_THRESHOLD)
+                {
+                    _stuckTimer = 0f;
+                    Debug.LogWarning("[GameController] Mago atascado detectado — reiniciando movimiento...");
+                    unit.StopAllCoroutines();
+                    unit.StartCoroutine(unit.RestartQLearning());
+                }
+            }
+        }
+        else
+        {
+            // Resetear timer en pausa, victoria, o batería agotada
+            _lastUnitPos = unit != null ? unit.transform.position : _lastUnitPos;
+            _stuckTimer  = 0f;
+        }
+
+        // Comprobar si el robot está parado sobre la runa
+        if (laserActive && unit != null && grid != null && pressurePlateCoords.x != -1)
+        {
+            Node currentUnitNode = grid.NodeFromWorldPoint(unit.transform.position);
+            if (currentUnitNode != null && currentUnitNode.gridX == pressurePlateCoords.x && currentUnitNode.gridY == pressurePlateCoords.y)
+            {
+                DisableLaserTrap();
+            }
+        }
+    }
+
+    private void DisableLaserTrap()
+    {
+        laserActive = false;
+
+        // Apagar todos los láseres y volverlos transitables
+        foreach (Vector2Int coords in laserCoords)
+        {
+            Node node = grid.GetNode(coords.x, coords.y);
+            if (node != null)
+            {
+                node.walkable = true;
+                node.isLaser = false;
+
+                if (JuiceManager.Instance != null)
+                {
+                    JuiceManager.Instance.SpawnSparks(node.worldPosition, Color.cyan);
+                }
+            }
+
+            // Desactivar el collider del GameObject láser para que no interfiera
+            // si la grilla se reconstruye después (p.ej. con RebuildGrid)
+            string laserName = $"Laser_{coords.x}_{coords.y}";
+            GameObject laserObj = GameObject.Find(laserName);
+            if (laserObj != null)
+            {
+                BoxCollider2D col = laserObj.GetComponent<BoxCollider2D>();
+                if (col != null) col.enabled = false;
+
+                // Ocultar el sprite del láser
+                SpriteRenderer sr = laserObj.GetComponent<SpriteRenderer>();
+                if (sr != null) sr.enabled = false;
+            }
+        }
+
+        // Efecto visual en la runa
+        Node runeNode = grid.GetNode(pressurePlateCoords.x, pressurePlateCoords.y);
+        if (runeNode != null && JuiceManager.Instance != null)
+        {
+            JuiceManager.Instance.SpawnSparks(runeNode.worldPosition, Color.magenta);
+            JuiceManager.Instance.ShakeCamera(0.4f, 0.12f);
+        }
+
+        // Forzar propagación para recalcular ruta por el nuevo camino transitable
+        if (qlAgent != null && target != null)
+        {
+            Node targetNode = grid.NodeFromWorldPoint(target.position);
+            qlAgent.PropagatePlayerGuidance(targetNode);
+        }
+
+        Debug.Log("[GameController] ¡Trampa desactivada! — Láseres desactivados físicamente");
+    }
+
+    public void NextLevel()
+    {
+        CancelInvoke(nameof(LoadNextLevel));
+
+        if (!string.IsNullOrEmpty(nextSceneName))
+        {
+            SceneManager.LoadScene(nextSceneName);
+            Debug.Log($"[GameController] Cargando escena: {nextSceneName}");
+        }
+        else if (DungeonLevelBuilder.Instance != null)
+        {
+            LoadNextLevel();
+        }
+        else
+        {
+            Debug.LogWarning("[GameController] No se ha definido nextSceneName en el inspector ni existe DungeonLevelBuilder.");
+        }
+    }
+
+    public void ResetGame()
+    {
+        CancelInvoke(nameof(LoadNextLevel));
+        currentBattery = maxBattery;
+        laserActive = true;
+        victoryAchieved = false;
+        laserCoords = new List<Vector2Int>();
+        pressurePlateCoords = new Vector2Int(-1, -1);
+
+        // 1. Limpiar celdas anteriores (sólo valores lógicos, respetando la estructura física)
+        if (grid != null)
+        {
+            for (int x = 0; x < grid.GridSizeX; x++)
+            {
+                for (int y = 0; y < grid.GridSizeY; y++)
+                {
+                    Node node = grid.GetNode(x, y);
+                    if (node != null)
+                    {
+                        node.playerRewardIncentive = 0f;
+                        node.visitCount = 0;
+                        node.isLaser = false;
+                        node.isPressurePlate = false;
+                    }
+                }
+            }
+        }
+
+        // 2. Auto-Detectar Runa física en la escena
+        DungeonRune runeObj = FindFirstObjectByType<DungeonRune>();
+        if (runeObj != null && grid != null)
+        {
+            Node node = grid.NodeFromWorldPoint(runeObj.transform.position);
+            if (node != null)
+            {
+                node.isPressurePlate = true;
+                pressurePlateCoords = new Vector2Int(node.gridX, node.gridY);
+            }
+        }
+
+        // 3. Auto-Detectar Trampas Láser físicas en la escena
+        LaserTrap[] traps = FindObjectsByType<LaserTrap>(FindObjectsSortMode.None);
+        foreach (LaserTrap trap in traps)
+        {
+            if (grid != null)
+            {
+                Node node = grid.NodeFromWorldPoint(trap.transform.position);
+                if (node != null)
+                {
+                    node.isLaser = true;
+                    node.walkable = false; // Bloqueado al inicio
+                    laserCoords.Add(new Vector2Int(node.gridX, node.gridY));
+                }
+            }
+        }
+
+        // 4. Inicializar o resetear Q-Table respecto a la posición física del cofre
+        if (qlAgent != null)
+        {
+            qlAgent.ResetQTable();
+            
+            if (target != null && qlAgent.UseAStarInitialization)
+            {
+                Node targetNode = grid.NodeFromWorldPoint(target.position);
+                qlAgent.InitializeFromAStarHeuristic(targetNode);
+                qlAgent.PropagateQValues(targetNode);
+            }
+        }
+
+        // Reset cofre (meta) a frame cerrado
+        if (target != null)
+        {
+            SpriteAnimator chestAnim = target.GetComponent<SpriteAnimator>();
+            if (chestAnim == null) chestAnim = target.GetComponentInChildren<SpriteAnimator>();
+            if (chestAnim != null) chestAnim.SetFrame(0);
+        }
+
+        // 5. Reiniciar Unidad
+        if (unit != null)
+        {
+            unit.StopAllCoroutines();
+
+            // Regresar al mago visualmente a la posición inicial
+            Vector3 resetPos = unit.startPosition != null ? unit.startPosition.position : unit.transform.position;
+            unit.transform.position = resetPos;
+
+            // Detener animación de caminata del mago (idle down)
+            SpriteAnimator wizardAnim = unit.GetComponent<SpriteAnimator>();
+            if (wizardAnim == null) wizardAnim = unit.GetComponentInChildren<SpriteAnimator>();
+            if (wizardAnim != null) wizardAnim.SetDirection(Vector2.down, false);
+
+            unit.aiMode = Unit.AiMode.QLearning;
+            // RestartQLearning refresca la propagación con la tabla recién reseteada y activa waitingForStart=true,
+            // así el mago queda quieto hasta que el jugador presione Espacio de nuevo.
+            unit.StartCoroutine(unit.RestartQLearning());
+        }
+
+        Debug.Log("[GameController] Mazmorra física inicializada.");
+
+        // Re-aplicar shaders a los objetos del nuevo nivel
+        ShaderController shCtrl = FindFirstObjectByType<ShaderController>();
+        if (shCtrl != null) shCtrl.ApplyAllShaders();
+    }
+
+    private void HandleMouseInput()
+    {
+        if (MainMenuController.IsMenuOpen || TutorialLoreOverlay.IsOpen) return;
+        if (Mouse.current == null || Camera.main == null) return;
+
+        bool isHeld    = Mouse.current.leftButton.isPressed;
+        bool isClicked = Mouse.current.leftButton.wasPressedThisFrame;
+
+        // Obstacle y MoveTarget son acciones de un solo clic (toggle/teleport)
+        // Las demás herramientas se pueden aplicar arrastrando
+        bool fireInput = (activeTool == PlayerTool.Obstacle || activeTool == PlayerTool.MoveTarget)
+            ? isClicked
+            : (isHeld || isClicked);
+
+        if (!fireInput) return;
+
+        Vector2 mousePos = Mouse.current.position.ReadValue();
+        
+        float guiMouseX = mousePos.x;
+        float guiMouseY = Screen.height - mousePos.y;
+
+        // Evitar clics sobre el panel izquierdo del menú (ajustado al tamaño real del panel)
+        if (guiMouseX >= 10 && guiMouseX <= 268 && guiMouseY >= 10 && guiMouseY <= Screen.height - 10)
+            return;
+
+        // Evitar clics sobre UI de Canvas
+        if (UnityEngine.EventSystems.EventSystem.current != null && 
+            UnityEngine.EventSystems.EventSystem.current.IsPointerOverGameObject())
+            return;
+
+        Vector3 mouseWorldPos = Camera.main.ScreenToWorldPoint(new Vector3(mousePos.x, mousePos.y, 0));
+        mouseWorldPos.z = 0;
+
+        Node clickedNode = grid.NodeFromWorldPoint(mouseWorldPos);
+        if (clickedNode != null)
+        {
+            ApplyTool(clickedNode);
+        }
+    }
+
+    private void ApplyTool(Node node)
+    {
+        bool changed = false;
+
+        switch (activeTool)
+        {
+            case PlayerTool.GreenPaint:
+                if (node.walkable)
+                {
+                    // Aplicar incentivo con radio de efecto y decaimiento por distancia
+                    ApplySpellArea(node, positiveIncentive, new Color(0f, 1f, 0.2f));
+                    changed = true;
+                }
+                break;
+
+            case PlayerTool.RedPaint:
+                if (node.walkable)
+                {
+                    ApplySpellArea(node, negativeIncentive, new Color(1f, 0.1f, 0.1f));
+                    changed = true;
+                }
+                break;
+
+            case PlayerTool.Clear:
+                // Borrar incentivo de pintura
+                if (node.playerRewardIncentive != 0f)
+                {
+                    node.playerRewardIncentive = 0f;
+                    changed = true;
+                }
+                // También quitar muros colocados por el jugador
+                if (!node.walkable && !node.isLaser && !node.isPressurePlate)
+                {
+                    node.walkable = true;
+                    if (DungeonLevelBuilder.Instance != null)
+                        DungeonLevelBuilder.Instance.RemovePlayerWallAt(node.gridX, node.gridY);
+                    changed = true;
+                }
+                if (changed && JuiceManager.Instance != null)
+                    JuiceManager.Instance.SpawnSparks(node.worldPosition, Color.white);
+                break;
+
+            case PlayerTool.Obstacle:
+                // Solo alternar si no es la posición de la unidad o de la meta
+                Node unitNode = grid.NodeFromWorldPoint(unit.transform.position);
+                Node targetNode = grid.NodeFromWorldPoint(target.position);
+                if (node != unitNode && node != targetNode)
+                {
+                    node.walkable = !node.walkable;
+                    changed = true;
+                    
+                    if (!node.walkable)
+                    {
+                        if (DungeonLevelBuilder.Instance != null)
+                            DungeonLevelBuilder.Instance.SpawnPlayerWallAt(node.gridX, node.gridY);
+                    }
+                    else
+                    {
+                        if (DungeonLevelBuilder.Instance != null)
+                            DungeonLevelBuilder.Instance.RemovePlayerWallAt(node.gridX, node.gridY);
+                    }
+
+                    if (JuiceManager.Instance != null)
+                    {
+                        JuiceManager.Instance.SpawnSparks(node.worldPosition, Color.cyan);
+                        JuiceManager.Instance.ShakeCamera(0.1f, 0.05f); // Vibración ligera
+                    }
+                    if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.SpellCast);
+                }
+                break;
+
+            case PlayerTool.MoveTarget:
+                if (node.walkable && target != null)
+                {
+                    Node uNode = grid.NodeFromWorldPoint(unit.transform.position);
+                    if (node != uNode)
+                    {
+                        target.position = node.worldPosition;
+                        if (qlAgent.UseAStarInitialization)
+                        {
+                            qlAgent.InitializeFromAStarHeuristic(node);
+                        }
+                        
+                        // Si ya se había ganado y movemos el tesoro, reiniciar el estado para que el jugador pueda seguir entrenando
+                        if (victoryAchieved)
+                        {
+                            victoryAchieved = false;
+                            if (unit != null)
+                            {
+                                unit.waitingForStart = true;
+                                unit.StopAllCoroutines();
+                            }
+                        }
+                        
+                        changed = true;
+                        if (JuiceManager.Instance != null)
+                        {
+                            JuiceManager.Instance.SpawnSparks(node.worldPosition, Color.yellow);
+                            JuiceManager.Instance.ShakeCamera(0.08f, 0.03f);
+                        }
+                    }
+                }
+                break;
+        }
+
+        if (changed)
+        {
+            // Propagar cambios en la Q-Table SIEMPRE (incluso en waitingForStart)
+            // En modo guiado por el jugador solo propaga incentivos locales (sin auto-resolver el mapa).
+            if (qlAgent != null && target != null)
+            {
+                Node targetNode = grid.NodeFromWorldPoint(target.position);
+                qlAgent.PropagatePlayerGuidance(targetNode);
+            }
+
+            // Reiniciar episodio solo si el mago ya está en movimiento
+            if (unit != null && unit.aiMode == Unit.AiMode.QLearning && !unit.waitingForStart && !victoryAchieved)
+            {
+                if (currentBattery <= 0) currentBattery = maxBattery;
+                StopAllCoroutines();
+                unit.StopAllCoroutines();
+                Vector3 startPos = unit.startPosition != null ? unit.startPosition.position : unit.transform.position;
+                unit.transform.position = startPos;
+                unit.StartCoroutine("QLearningRoutine");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Aplica el incentivo de hechizo a todas las celdas dentro del radio,
+    /// con decaimiento por distancia (más lejos = menos efecto).
+    /// </summary>
+    private void ApplySpellArea(Node centerNode, float baseIncentive, Color sparkColor)
+    {
+        if (grid == null || centerNode == null) return;
+
+        bool playedSound = false;
+
+        for (int dx = -spellRadius; dx <= spellRadius; dx++)
+        {
+            for (int dy = -spellRadius; dy <= spellRadius; dy++)
+            {
+                int nx = centerNode.gridX + dx;
+                int ny = centerNode.gridY + dy;
+
+                Node target = grid.GetNode(nx, ny);
+                if (target == null || !target.walkable) continue;
+
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                if (dist > spellRadius) continue;
+
+                // Decaimiento por distancia: más lejos = menos incentivo
+                float weight = Mathf.Pow(1f - (dist / spellRadius), spellFalloff);
+                if (weight < 0.01f) continue;
+
+                float finalIncentive = baseIncentive * weight;
+
+                // Si ya hay un incentivo del mismo signo, conservar el de mayor magnitud
+                if (Mathf.Sign(target.playerRewardIncentive) == Mathf.Sign(baseIncentive))
+                {
+                    if (Mathf.Abs(target.playerRewardIncentive) >= Mathf.Abs(finalIncentive))
+                        continue; // Ya tiene un incentivo más fuerte
+                }
+
+                target.playerRewardIncentive = finalIncentive;
+
+                // Chispas visuales (solo en el centro y algunas celdas alrededor)
+                if (dist < 1.5f || Random.value < 0.3f)
+                {
+                    float alpha = Mathf.Lerp(0.6f, 0.15f, dist / spellRadius);
+                    Color c = sparkColor;
+                    c.a = alpha;
+                    if (JuiceManager.Instance != null)
+                        JuiceManager.Instance.SpawnSparks(target.worldPosition, c);
+                }
+
+                if (!playedSound && SoundManager.Instance != null)
+                {
+                    SoundManager.Instance.Play(SoundManager.SoundType.SpellCast);
+                    playedSound = true;
+                }
+            }
+        }
+
+        Debug.Log($"[GameController] Hechizo aplicado: {baseIncentive:F0} en radio {spellRadius}");
+    }
+
+    /// <summary>
+    /// Decae todos los incentivos de hechizos activos. Se llama en cada paso del agente.
+    /// Reduce el valor absoluto en spellDecayPerStep hasta llegar a 0.
+    /// </summary>
+    public void DecaySpellIncentives()
+    {
+        if (grid == null || spellDecayPerStep <= 0f) return;
+
+        for (int x = 0; x < grid.GridSizeX; x++)
+        {
+            for (int y = 0; y < grid.GridSizeY; y++)
+            {
+                Node node = grid.GetNode(x, y);
+                if (node == null || node.playerRewardIncentive == 0f) continue;
+
+                float absVal = Mathf.Abs(node.playerRewardIncentive);
+                absVal = Mathf.Max(0, absVal - spellDecayPerStep);
+                node.playerRewardIncentive = Mathf.Sign(node.playerRewardIncentive) * absVal;
+            }
+        }
+    }
+
+    public void ConsumeBatteryStep()
+    {
+        currentBattery--;
+        // Decaer hechizos en cada paso del agente
+        DecaySpellIncentives();
+        if (currentBattery <= 0)
+        {
+            currentBattery = 0;
+            // Detener unidad
+            if (unit != null)
+            {
+                unit.StopAllCoroutines();
+                SpriteAnimator wizardAnim = unit.GetComponent<SpriteAnimator>();
+                if (wizardAnim == null) wizardAnim = unit.GetComponentInChildren<SpriteAnimator>();
+                if (wizardAnim != null) wizardAnim.SetDirection(Vector2.down, false);
+            }
+            Debug.Log("<color=orange>[Reintento] El agente agotó los pasos. Reiniciando...</color>");
+
+            // Reinicio silencioso: vuelve al inicio y espera Espacio
+            if (unit != null && unit.aiMode == Unit.AiMode.QLearning)
+            {
+                StartCoroutine(RestartAfterDelay(0.5f));
+            }
+        }
+    }
+
+    public void ReportVictory()
+    {
+        if (unit != null)
+        {
+            unit.StopAllCoroutines();
+            // Activar espera de Espacio para que el jugador pueda mover el cofre y reiniciar
+            unit.waitingForStart = true;
+            SpriteAnimator wizardAnim = unit.GetComponent<SpriteAnimator>();
+            if (wizardAnim == null) wizardAnim = unit.GetComponentInChildren<SpriteAnimator>();
+            if (wizardAnim != null) wizardAnim.SetDirection(Vector2.down, false);
+        }
+        Debug.Log("<color=green>¡VICTORIA! El robot escapó con éxito.</color>");
+
+        // Sonido de victoria
+        if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.Victory);
+        if (victoryAchieved) return;
+
+        victoryAchieved = true;
+
+        // Abrir el cofre con su animación
+        if (target != null)
+        {
+            SpriteAnimator chestAnim = target.GetComponent<SpriteAnimator>();
+            if (chestAnim == null) chestAnim = target.GetComponentInChildren<SpriteAnimator>();
+            if (chestAnim != null) chestAnim.Play();
+        }
+        
+        if (JuiceManager.Instance != null && unit != null)
+        {
+            JuiceManager.Instance.ShowSpeechBubble(unit.transform, "¡Tengo el tesoro!", 2.0f);
+        }
+        
+        // El agente llegó al tesoro. Marcamos victoria pero esperamos 2 segundos y cargamos el siguiente nivel automáticamente para un flujo de aprendizaje continuo.
+        Debug.Log("<color=green>[Victoria]</color> Tesoro alcanzado. Avanzando al siguiente nivel en breve...");
+        CancelInvoke(nameof(LoadNextLevel));
+        Invoke(nameof(LoadNextLevel), 2.5f);
+    }
+
+
+    private System.Collections.IEnumerator RestartAfterDelay(float delay)
+    {
+        yield return new WaitForSeconds(delay);
+        ResetGame();
+    }
+
+    public void SetActiveTool(int toolIndex)
+    {
+        activeTool = (PlayerTool)toolIndex;
+        Debug.Log($"[GameController] Herramienta cambiada a: {activeTool}");
+    }
+}
