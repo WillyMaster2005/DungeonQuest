@@ -66,14 +66,14 @@ public class MainMenuController : MonoBehaviour
     private void OnGUI()
     {
         if (!IsMenuOpen) return;
-        if (TutorialLoreOverlay.IsOpen) return;
+        if (TutorialLoreOverlay.IsOpen || ScoresOverlay.IsOpen) return;
         InitStyles();
 
         int sw = Screen.width, sh = Screen.height;
         DrawRect(new Rect(0, 0, sw, sh), ColBackdrop);
 
         float pw = Mathf.Min(420f, sw - 40f);
-        float ph = 468f;
+        float ph = 492f;
         float px = (sw - pw) * 0.5f;
         float py = (sh - ph) * 0.5f;
 
@@ -122,11 +122,17 @@ public class MainMenuController : MonoBehaviour
         }
         cy += 58f;
 
-        // Botón secundario: TUTORIAL Y LORE
-        if (DrawSecondaryBtn(new Rect(mx, cy, mw, 38f), "TUTORIAL E HISTORIA", iconBook))
+        // Botones secundarios lado a lado: TUTORIAL / SCORES
+        float halfW = (mw - 8f) * 0.5f;
+        if (DrawSecondaryBtn(new Rect(mx, cy, halfW, 38f), "GUÍA Y LORE", iconBook))
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
             TutorialLoreOverlay.Open(0);
+        }
+        if (DrawSecondaryBtn(new Rect(mx + halfW + 8f, cy, halfW, 38f), "SCORES", iconTrophy))
+        {
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+            ScoresOverlay.Open();
         }
         cy += 48f;
 

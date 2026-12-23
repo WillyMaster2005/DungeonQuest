@@ -117,8 +117,13 @@ public class GameUIManager : MonoBehaviour
         float cy = 12f;
 
         // ── Encabezado ───────────────────────────────────────────────────
-        GUI.Label(new Rect(mx, cy, mw - 58f, 24f), "DUNGEON QUEST", titleStyle);
-        if (DrawIconSquareBtn(new Rect(mx + mw - 52f, cy, 24f, 24f), iconInfo, ColGold))
+        GUI.Label(new Rect(mx, cy, mw - 84f, 24f), "DUNGEON QUEST", titleStyle);
+        if (DrawIconSquareBtn(new Rect(mx + mw - 78f, cy, 24f, 24f), iconTrophy, ColGold))
+        {
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+            ScoresOverlay.Open();
+        }
+        if (DrawIconSquareBtn(new Rect(mx + mw - 51f, cy, 24f, 24f), iconInfo, ColGold))
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
             TutorialLoreOverlay.Open(0);
@@ -144,7 +149,9 @@ public class GameUIManager : MonoBehaviour
         Rect lvlCard = new Rect(mx, cy, mw, 40f);
         DrawRect(lvlCard, ColCard);
         DrawOutline(lvlCard, ColBorderDim, 1f);
-        GUI.Label(new Rect(mx + 8f, cy + 4f, mw - 66f, 14f), $"NIVEL {controller.currentLevelIndex + 1} / {totalLvls}", sectionStyle);
+        int bestStars = controller.GetBestStars(controller.currentLevelIndex);
+        string starsTxt = FormatStars(bestStars);
+        GUI.Label(new Rect(mx + 8f, cy + 4f, mw - 66f, 14f), $"NIVEL {controller.currentLevelIndex + 1}/{totalLvls}  ·  {starsTxt}", sectionStyle);
         GUI.Label(new Rect(mx + 8f, cy + 17f, mw - 66f, 18f), lvlName, levelNameStyle);
 
         if (string.IsNullOrEmpty(controller.nextSceneName) && DungeonLevelBuilder.Instance != null)
@@ -223,7 +230,7 @@ public class GameUIManager : MonoBehaviour
             DrawRect(statRect, ColCard);
             DrawOutline(statRect, ColBorderDim, 1f);
 
-            GUI.Label(new Rect(mx + 8f, cy, 90f, 26f), $"ε = {controller.qlAgent.GetExplorationRate():F2}", labelStyle);
+            GUI.Label(new Rect(mx + 8f, cy, 128f, 26f), $"ε={controller.qlAgent.GetExplorationRate():F2} · ★ {controller.GetTotalStars()}/{totalLvls * 3}", labelStyle);
 
             Texture2D lockIcon = controller.laserActive ? iconLocked : iconUnlocked;
             Color laserCol = controller.laserActive ? ColWall : ColAttract;
@@ -256,14 +263,28 @@ public class GameUIManager : MonoBehaviour
         // ── Tarjeta de estado ────────────────────────────────────────────
         if (controller.victoryAchieved)
         {
-            Rect box = new Rect(mx, cy, mw, 76f);
-            DrawRect(box, new Color(0.10f, 0.24f, 0.14f, 0.96f));
+            Rect box = new Rect(mx, cy, mw, 98f);
+            DrawRect(box, new Color(0.10f, 0.22f, 0.14f, 0.97f));
             DrawOutline(box, ColAttract, 1f);
-            if (iconTrophy != null && Event.current.type == EventType.Repaint)
-                GUI.DrawTexture(new Rect(mx + 14f, cy + 10f, 18f, 18f), iconTrophy);
-            GUIStyle vs = new GUIStyle(statusStyle); vs.normal.textColor = ColAttract;
-            GUI.Label(new Rect(mx + 22f, cy + 8f, mw - 30f, 22f), "¡TESORO CONSEGUIDO!", vs);
-            if (DrawActionBtn(new Rect(mx + 10f, cy + 38f, mw - 20f, 28f), "Siguiente Nivel", iconPlay, ColGold))
+
+            string earnedStars = FormatStars(controller.lastStarsEarned);
+            GUIStyle starBig = new GUIStyle(smallCenterStyle);
+            starBig.fontSize = 15;
+            starBig.normal.textColor = ColGold;
+            GUI.Label(new Rect(mx + 6f, cy + 5f, mw - 12f, 22f), earnedStars, starBig);
+
+            GUIStyle vs = new GUIStyle(statusStyle);
+            vs.normal.textColor = controller.lastWasNewRecord ? ColGold : ColAttract;
+            GUI.Label(new Rect(mx + 6f, cy + 25f, mw - 12f, 18f),
+                controller.lastWasNewRecord ? $"¡RÉCORD!  {controller.lastScore} pts" : $"Puntuación: {controller.lastScore} pts", vs);
+
+            GUIStyle cmp = new GUIStyle(sectionStyle);
+            cmp.alignment = TextAnchor.MiddleCenter;
+            cmp.normal.textColor = ColText;
+            GUI.Label(new Rect(mx + 6f, cy + 43f, mw - 12f, 16f),
+                $"Pasos: {controller.lastStepsUsed} (A*: {controller.lastOptimalPar}) · Hechizos: {controller.spellsUsedThisLevel}", cmp);
+
+            if (DrawActionBtn(new Rect(mx + 10f, cy + 63f, mw - 20f, 26f), "Siguiente Nivel", iconPlay, ColGold))
             {
                 if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.LevelStart);
                 controller.NextLevel();
@@ -412,6 +433,12 @@ public class GameUIManager : MonoBehaviour
         s.normal.textColor = hover ? ColGold : ColText;
         GUI.Label(r, label, s);
         return GUI.Button(r, GUIContent.none, invisibleBtn);
+    }
+
+    private string FormatStars(int count)
+    {
+        count = Mathf.Clamp(count, 0, 3);
+        return new string('★', count) + new string('☆', 3 - count);
     }
 
     private void DrawDivider(float x, float y, float w)

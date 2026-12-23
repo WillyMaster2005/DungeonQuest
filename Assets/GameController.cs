@@ -47,6 +47,15 @@ public class GameController : MonoBehaviour
 
     [HideInInspector] public bool laserActive = true;
     [HideInInspector] public bool victoryAchieved = false;
+
+    [Header("Puntuación y Estrellas")]
+    [HideInInspector] public int spellsUsedThisLevel = 0;
+    [HideInInspector] public float levelElapsedTime = 0f;
+    [HideInInspector] public int lastStepsUsed = 0;
+    [HideInInspector] public int lastStarsEarned = 0;
+    [HideInInspector] public int lastScore = 0;
+    [HideInInspector] public int lastOptimalPar = 0;
+    [HideInInspector] public bool lastWasNewRecord = false;
     
     private Vector2Int pressurePlateCoords = new Vector2Int(-1, -1);
     private List<Vector2Int> laserCoords = new List<Vector2Int>();
@@ -193,6 +202,13 @@ public class GameController : MonoBehaviour
     {
         HandleMouseInput();
 
+        // Cronómetro del intento actual
+        if (!MainMenuController.IsMenuOpen && !TutorialLoreOverlay.IsOpen &&
+            unit != null && !unit.waitingForStart && !victoryAchieved && currentBattery > 0)
+        {
+            levelElapsedTime += Time.deltaTime;
+        }
+
         // Watchdog: si el mago lleva STUCK_THRESHOLD segundos en la misma posicion, reiniciar
         // Solo actúa cuando el mago ya está en movimiento (no esperando Espacio ni en victoria)
         if (unit != null && currentBattery > 0 && !unit.waitingForStart && !victoryAchieved)
@@ -309,6 +325,12 @@ public class GameController : MonoBehaviour
         currentBattery = maxBattery;
         laserActive = true;
         victoryAchieved = false;
+        spellsUsedThisLevel = 0;
+        levelElapsedTime = 0f;
+        lastStepsUsed = 0;
+        lastStarsEarned = 0;
+        lastScore = 0;
+        lastWasNewRecord = false;
         laserCoords = new List<Vector2Int>();
         pressurePlateCoords = new Vector2Int(-1, -1);
 
@@ -400,6 +422,9 @@ public class GameController : MonoBehaviour
             unit.StartCoroutine(unit.RestartQLearning());
         }
 
+        // Calcular par óptimo teórico (BFS considerando runa si existe)
+        lastOptimalPar = ComputeOptimalParSteps();
+
         Debug.Log("[GameController] Mazmorra física inicializada.");
 
         // Re-aplicar shaders a los objetos del nuevo nivel
@@ -409,7 +434,7 @@ public class GameController : MonoBehaviour
 
     private void HandleMouseInput()
     {
-        if (MainMenuController.IsMenuOpen || TutorialLoreOverlay.IsOpen) return;
+        if (MainMenuController.IsMenuOpen || TutorialLoreOverlay.IsOpen || ScoresOverlay.IsOpen) return;
         if (Mouse.current == null || Camera.main == null) return;
 
         bool isHeld    = Mouse.current.leftButton.isPressed;
@@ -554,6 +579,8 @@ public class GameController : MonoBehaviour
 
         if (changed)
         {
+            spellsUsedThisLevel++;
+
             // Propagar cambios en la Q-Table SIEMPRE (incluso en waitingForStart)
             // En modo guiado por el jugador solo propaga incentivos locales (sin auto-resolver el mapa).
             if (qlAgent != null && target != null)
@@ -701,6 +728,21 @@ public class GameController : MonoBehaviour
 
         victoryAchieved = true;
 
+        // Calcular estrellas, puntuación y récords locales
+        lastStepsUsed = Mathf.Max(1, maxBattery - currentBattery);
+        if (lastOptimalPar <= 0) lastOptimalPar = Mathf.Max(1, lastStepsUsed);
+        int extraSteps = Mathf.Max(0, lastStepsUsed - lastOptimalPar);
+        int efficiencyBonus = Mathf.Max(0, 600 - extraSteps * 30);
+        int spellBonus = Mathf.Max(0, 300 - spellsUsedThisLevel * 20);
+        int timeBonus = Mathf.Max(0, 150 - Mathf.RoundToInt(levelElapsedTime * 4f));
+        lastScore = 800 + efficiencyBonus + spellBonus + timeBonus;
+
+        if (lastScore >= 1450) lastStarsEarned = 3;
+        else if (lastScore >= 1100) lastStarsEarned = 2;
+        else lastStarsEarned = 1;
+
+        lastWasNewRecord = SaveLevelRecordIfBest(currentLevelIndex, lastStarsEarned, lastScore);
+
         // Abrir el cofre con su animación
         if (target != null)
         {
@@ -714,10 +756,96 @@ public class GameController : MonoBehaviour
             JuiceManager.Instance.ShowSpeechBubble(unit.transform, "¡Tengo el tesoro!", 2.0f);
         }
         
-        // El agente llegó al tesoro. Marcamos victoria pero esperamos 2 segundos y cargamos el siguiente nivel automáticamente para un flujo de aprendizaje continuo.
-        Debug.Log("<color=green>[Victoria]</color> Tesoro alcanzado. Avanzando al siguiente nivel en breve...");
+        // Dar tiempo para admirar las estrellas y el récord antes de avanzar
+        Debug.Log($"<color=green>[Victoria]</color> {lastStarsEarned}★ | Score: {lastScore} | Pasos: {lastStepsUsed} (par {lastOptimalPar}) | Hechizos: {spellsUsedThisLevel}");
         CancelInvoke(nameof(LoadNextLevel));
-        Invoke(nameof(LoadNextLevel), 2.5f);
+        Invoke(nameof(LoadNextLevel), 4.5f);
+    }
+
+    private string GetLevelKey(int index)
+    {
+        if (levelDefinitions != null && index >= 0 && index < levelDefinitions.Length && levelDefinitions[index] != null)
+            return levelDefinitions[index].id;
+        return $"level_{index:00}";
+    }
+
+    public int GetBestStars(int levelIndex) => PlayerPrefs.GetInt($"DQ_Stars_{GetLevelKey(levelIndex)}", 0);
+    public int GetBestScore(int levelIndex) => PlayerPrefs.GetInt($"DQ_Score_{GetLevelKey(levelIndex)}", 0);
+
+    public int GetTotalStars()
+    {
+        int count = (levelDefinitions != null && levelDefinitions.Length > 0) ? levelDefinitions.Length : 1;
+        int sum = 0;
+        for (int i = 0; i < count; i++) sum += GetBestStars(i);
+        return sum;
+    }
+
+    private bool SaveLevelRecordIfBest(int levelIndex, int stars, int score)
+    {
+        string key = GetLevelKey(levelIndex);
+        int prevStars = PlayerPrefs.GetInt($"DQ_Stars_{key}", 0);
+        int prevScore = PlayerPrefs.GetInt($"DQ_Score_{key}", 0);
+        bool isNew = score > prevScore || stars > prevStars;
+
+        if (stars > prevStars) PlayerPrefs.SetInt($"DQ_Stars_{key}", stars);
+        if (score > prevScore) PlayerPrefs.SetInt($"DQ_Score_{key}", score);
+        if (isNew) PlayerPrefs.Save();
+        return isNew;
+    }
+
+    private int ComputeOptimalParSteps()
+    {
+        if (grid == null || unit == null || target == null) return 0;
+        Node start = grid.NodeFromWorldPoint(unit.startPosition != null ? unit.startPosition.position : unit.transform.position);
+        Node goal = grid.NodeFromWorldPoint(target.position);
+        if (start == null || goal == null) return 0;
+
+        if (pressurePlateCoords.x >= 0)
+        {
+            Node rune = grid.GetNode(pressurePlateCoords.x, pressurePlateCoords.y);
+            if (rune != null)
+            {
+                int toRune = BFSDistance(start, rune, false);
+                int toGoal = BFSDistance(rune, goal, true);
+                if (toRune >= 0 && toGoal >= 0) return toRune + toGoal;
+            }
+        }
+        int direct = BFSDistance(start, goal, true);
+        return direct > 0 ? direct : 0;
+    }
+
+    private int BFSDistance(Node start, Node goal, bool allowLasers)
+    {
+        if (start == goal) return 0;
+        var visited = new HashSet<Node> { start };
+        var queue = new Queue<(Node node, int dist)>();
+        queue.Enqueue((start, 0));
+
+        while (queue.Count > 0)
+        {
+            var (cur, d) = queue.Dequeue();
+            for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                Node next = grid.GetNode(cur.gridX + dx, cur.gridY + dy);
+                if (next == null || visited.Contains(next)) continue;
+                bool passable = next.walkable || (allowLasers && next.isLaser);
+                if (!passable) continue;
+                if (dx != 0 && dy != 0)
+                {
+                    Node c1 = grid.GetNode(cur.gridX + dx, cur.gridY);
+                    Node c2 = grid.GetNode(cur.gridX, cur.gridY + dy);
+                    bool p1 = c1 != null && (c1.walkable || (allowLasers && c1.isLaser));
+                    bool p2 = c2 != null && (c2.walkable || (allowLasers && c2.isLaser));
+                    if (!p1 || !p2) continue;
+                }
+                if (next == goal) return d + 1;
+                visited.Add(next);
+                queue.Enqueue((next, d + 1));
+            }
+        }
+        return -1;
     }
 
 
