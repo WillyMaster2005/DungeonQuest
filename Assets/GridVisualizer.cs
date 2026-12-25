@@ -1,5 +1,6 @@
 using UnityEngine;
 using System.Collections.Generic;
+using UnityEngine.InputSystem;
 
 public class GridVisualizer : MonoBehaviour
 {
@@ -16,9 +17,32 @@ public class GridVisualizer : MonoBehaviour
 
     private Sprite arrowSprite;
     private Sprite tileSprite;
+    private Sprite hoverSprite;
     private LineRenderer lineRenderer;
+    private LineRenderer hintLineRenderer;
     private Material lineMat;
+    private Material hintLineMat;
     private Texture2D lineDashTex;
+    private readonly List<SpriteRenderer> hoverRenderers = new List<SpriteRenderer>();
+    private Transform hoverRoot;
+
+    private static List<Vector3> _hintPoints = null;
+    private static float _hintTimer = 0f;
+    private static float _hintDuration = 2.6f;
+
+    /// <summary>Muestra una pista arcana temporal (los primeros pasos de la ruta óptima).</summary>
+    public static void ShowHintPath(List<Vector3> worldPoints, float duration = 2.6f)
+    {
+        _hintPoints = worldPoints != null ? new List<Vector3>(worldPoints) : null;
+        _hintDuration = Mathf.Max(0.5f, duration);
+        _hintTimer = _hintDuration;
+    }
+
+    public static void ClearHintPath()
+    {
+        _hintPoints = null;
+        _hintTimer = 0f;
+    }
 
     [Header("Configuración Visual")]
     [SerializeField] private bool showPolicyArrows = false;
@@ -63,6 +87,7 @@ public class GridVisualizer : MonoBehaviour
 
         CreateProceduralSprites();
         InitializeVisuals();
+        InitializeHoverPreview();
         InitializeLineRenderer();
     }
 
@@ -98,11 +123,26 @@ public class GridVisualizer : MonoBehaviour
         lineRenderer.startColor = new Color(1f, 0.92f, 0.15f, 0.95f); // Amarillo brillante
         lineRenderer.endColor = new Color(0.0f, 0.95f, 1f, 0.70f);    // Cian energético
         lineRenderer.sortingOrder = 3; // Debajo del mago (10) y cofre (5)
+
+        // LineRenderer independiente para Pista Arcana [H]
+        var hintGo = new GameObject("HintLine");
+        hintGo.transform.SetParent(transform, false);
+        hintLineRenderer = hintGo.AddComponent<LineRenderer>();
+        hintLineRenderer.startWidth = 0.28f;
+        hintLineRenderer.endWidth = 0.20f;
+        hintLineRenderer.useWorldSpace = true;
+        hintLineRenderer.textureMode = LineTextureMode.Tile;
+        hintLineMat = new Material(Shader.Find("Sprites/Default"));
+        hintLineMat.mainTexture = lineDashTex;
+        hintLineRenderer.material = hintLineMat;
+        hintLineRenderer.sortingOrder = 4;
+        hintLineRenderer.positionCount = 0;
     }
 
     private void OnDestroy()
     {
         if (lineMat != null) Destroy(lineMat);
+        if (hintLineMat != null) Destroy(hintLineMat);
         if (lineDashTex != null) Destroy(lineDashTex);
     }
 
@@ -147,6 +187,164 @@ public class GridVisualizer : MonoBehaviour
         }
         tileTex.Apply();
         tileSprite = Sprite.Create(tileTex, new Rect(0, 0, 16, 16), new Vector2(0.5f, 0.5f), 16);
+
+        // Crear sprite nítido para hover preview (borde brillante + relleno translúcido)
+        Texture2D hoverTex = new Texture2D(16, 16, TextureFormat.ARGB32, false);
+        hoverTex.filterMode = FilterMode.Point;
+        for (int x = 0; x < 16; x++)
+        for (int y = 0; y < 16; y++)
+        {
+            bool border = x == 0 || x == 15 || y == 0 || y == 15;
+            bool inner  = x == 1 || x == 14 || y == 1 || y == 14;
+            if (border) hoverTex.SetPixel(x, y, new Color(1f, 1f, 1f, 0.95f));
+            else if (inner) hoverTex.SetPixel(x, y, new Color(1f, 1f, 1f, 0.45f));
+            else hoverTex.SetPixel(x, y, new Color(1f, 1f, 1f, 0.24f));
+        }
+        hoverTex.Apply();
+        hoverSprite = Sprite.Create(hoverTex, new Rect(0, 0, 16, 16), new Vector2(0.5f, 0.5f), 16);
+    }
+
+    private void InitializeHoverPreview()
+    {
+        hoverRoot = new GameObject("HoverPreviewRoot").transform;
+        hoverRoot.SetParent(transform, false);
+    }
+
+    private SpriteRenderer GetHoverRenderer(int index)
+    {
+        while (hoverRenderers.Count <= index)
+        {
+            var go = new GameObject($"HoverCell_{hoverRenderers.Count}");
+            go.transform.SetParent(hoverRoot, false);
+            var sr = go.AddComponent<SpriteRenderer>();
+            sr.sprite = hoverSprite;
+            sr.sortingOrder = 6; // Encima del tablero/ruta, debajo del mago (10)
+            go.transform.localScale = Vector3.one * (grid != null ? grid.NodeDiameter * 0.98f : 0.98f);
+            go.SetActive(false);
+            hoverRenderers.Add(sr);
+        }
+        return hoverRenderers[index];
+    }
+
+    private void HideAllHover()
+    {
+        for (int i = 0; i < hoverRenderers.Count; i++)
+        {
+            if (hoverRenderers[i] != null && hoverRenderers[i].gameObject.activeSelf)
+                hoverRenderers[i].gameObject.SetActive(false);
+        }
+    }
+
+    private void UpdateHoverPreview()
+    {
+        if (grid == null || GameController.Instance == null || Mouse.current == null || Camera.main == null || hoverSprite == null)
+        {
+            HideAllHover();
+            return;
+        }
+        if (MainMenuController.IsMenuOpen || TutorialLoreOverlay.IsOpen || ScoresOverlay.IsOpen)
+        {
+            HideAllHover();
+            return;
+        }
+
+        Vector2 mousePos = Mouse.current.position.ReadValue();
+        float guiMouseX = mousePos.x;
+        float guiMouseY = Screen.height - mousePos.y;
+        if (DungeonUIToolkitRoot.IsScreenPointOverUI(mousePos))
+        {
+            HideAllHover();
+            return;
+        }
+        if (guiMouseX >= 10 && guiMouseX <= 268 && guiMouseY >= 10 && guiMouseY <= Screen.height - 10)
+        {
+            HideAllHover();
+            return;
+        }
+
+        Vector3 worldPos = Camera.main.ScreenToWorldPoint(new Vector3(mousePos.x, mousePos.y, 0f));
+        worldPos.z = 0f;
+
+        // Ignorar si el cursor está fuera del área de la grilla
+        float halfW = grid.gridWorldSize.x * 0.5f;
+        float halfH = grid.gridWorldSize.y * 0.5f;
+        if (worldPos.x < grid.transform.position.x - halfW || worldPos.x > grid.transform.position.x + halfW ||
+            worldPos.y < grid.transform.position.y - halfH || worldPos.y > grid.transform.position.y + halfH)
+        {
+            HideAllHover();
+            return;
+        }
+
+        Node centerNode = grid.NodeFromWorldPoint(worldPos);
+        if (centerNode == null)
+        {
+            HideAllHover();
+            return;
+        }
+
+        GameController gc = GameController.Instance;
+        Color baseCol;
+        switch (gc.activeTool)
+        {
+            case GameController.PlayerTool.GreenPaint: baseCol = new Color(0.18f, 0.84f, 0.45f, 1f); break;
+            case GameController.PlayerTool.RedPaint:   baseCol = new Color(1.00f, 0.30f, 0.36f, 1f); break;
+            case GameController.PlayerTool.Obstacle:   baseCol = new Color(0.22f, 0.74f, 0.97f, 1f); break;
+            case GameController.PlayerTool.MoveTarget: baseCol = new Color(0.98f, 0.80f, 0.15f, 1f); break;
+            default:                                   baseCol = new Color(0.88f, 0.91f, 0.96f, 1f); break;
+        }
+
+        float pulse = 0.85f + 0.15f * Mathf.Sin(Time.time * 6f);
+        int used = 0;
+
+        bool isAreaSpell = (gc.activeTool == GameController.PlayerTool.GreenPaint ||
+                            gc.activeTool == GameController.PlayerTool.RedPaint);
+
+        if (isAreaSpell && centerNode.walkable)
+        {
+            int r = Mathf.Max(0, gc.spellRadius);
+            for (int dx = -r; dx <= r; dx++)
+            for (int dy = -r; dy <= r; dy++)
+            {
+                Node n = grid.GetNode(centerNode.gridX + dx, centerNode.gridY + dy);
+                if (n == null || !n.walkable) continue;
+                float dist = Mathf.Sqrt(dx * dx + dy * dy);
+                if (dist > r) continue;
+                float weight = r > 0 ? Mathf.Pow(1f - (dist / r), gc.spellFalloff) : 1f;
+                if (weight < 0.01f && dist > 0.01f) continue;
+
+                float alpha = Mathf.Clamp(Mathf.Lerp(0.32f, 0.92f, weight) * pulse, 0.15f, 1f);
+                var sr = GetHoverRenderer(used++);
+                sr.transform.position = n.worldPosition;
+                sr.transform.localScale = Vector3.one * grid.NodeDiameter * (dist < 0.01f ? 1.0f : 0.94f);
+                sr.color = new Color(baseCol.r, baseCol.g, baseCol.b, alpha);
+                sr.gameObject.SetActive(true);
+            }
+        }
+        else
+        {
+            bool invalid = false;
+            if (gc.activeTool == GameController.PlayerTool.MoveTarget && !centerNode.walkable) invalid = true;
+            if ((gc.activeTool == GameController.PlayerTool.GreenPaint || gc.activeTool == GameController.PlayerTool.RedPaint) && !centerNode.walkable) invalid = true;
+            if (gc.activeTool == GameController.PlayerTool.Obstacle && gc.unit != null && gc.target != null)
+            {
+                Node uNode = grid.NodeFromWorldPoint(gc.unit.transform.position);
+                Node tNode = grid.NodeFromWorldPoint(gc.target.position);
+                if (centerNode == uNode || centerNode == tNode) invalid = true;
+            }
+
+            Color col = invalid ? new Color(1f, 0.2f, 0.2f, 0.55f * pulse) : new Color(baseCol.r, baseCol.g, baseCol.b, 0.85f * pulse);
+            var sr = GetHoverRenderer(used++);
+            sr.transform.position = centerNode.worldPosition;
+            sr.transform.localScale = Vector3.one * grid.NodeDiameter * 0.98f;
+            sr.color = col;
+            sr.gameObject.SetActive(true);
+        }
+
+        for (int i = used; i < hoverRenderers.Count; i++)
+        {
+            if (hoverRenderers[i] != null && hoverRenderers[i].gameObject.activeSelf)
+                hoverRenderers[i].gameObject.SetActive(false);
+        }
     }
 
     private void InitializeVisuals()
@@ -288,6 +486,35 @@ public class GridVisualizer : MonoBehaviour
         }
 
         UpdatePathPreview();
+        UpdateHintPreview();
+        UpdateHoverPreview();
+    }
+
+    private void UpdateHintPreview()
+    {
+        if (hintLineRenderer == null) return;
+        if (_hintTimer <= 0f || _hintPoints == null || _hintPoints.Count < 2)
+        {
+            if (hintLineRenderer.positionCount != 0) hintLineRenderer.positionCount = 0;
+            return;
+        }
+
+        _hintTimer -= Time.deltaTime;
+        float fade = Mathf.Clamp01(_hintTimer / 0.8f);
+        float pulse = 0.75f + 0.25f * Mathf.Sin(Time.time * 9f);
+        float a = fade * pulse;
+
+        hintLineRenderer.startColor = new Color(0.86f, 0.50f, 1f, 0.95f * a);
+        hintLineRenderer.endColor = new Color(0.98f, 0.85f, 0.30f, 0.80f * a);
+        hintLineRenderer.positionCount = _hintPoints.Count;
+        hintLineRenderer.SetPositions(_hintPoints.ToArray());
+
+        if (hintLineMat != null)
+        {
+            Vector2 offset = hintLineMat.mainTextureOffset;
+            offset.x -= Time.deltaTime * 3.0f;
+            hintLineMat.mainTextureOffset = offset;
+        }
     }
 
     private void UpdatePathPreview()

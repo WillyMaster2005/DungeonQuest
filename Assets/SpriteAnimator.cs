@@ -20,8 +20,8 @@ public class SpriteAnimator : MonoBehaviour
     private bool simplePlaying = false;
 
     // Modo Player (mago)
-    private Sprite[] idleDown, idleLeft, idleRight;
-    private Sprite[] walkDown, walkLeft, walkRight;
+    private Sprite[] idleDown, idleLeft, idleRight, idleUp;
+    private Sprite[] walkDown, walkLeft, walkRight, walkUp;
     private float playerInterval = 0.15f;
 
     // Estado de dirección/caminata
@@ -69,20 +69,33 @@ public class SpriteAnimator : MonoBehaviour
     }
 
     /// <summary>
-    /// Configura animación de personaje con conjuntos de frames por dirección.
+    /// Configura animación de personaje con conjuntos de frames por dirección (sin arriba).
     /// </summary>
     public void SetupPlayerAnimations(
         Sprite[] idleD, Sprite[] idleL, Sprite[] idleR,
         Sprite[] walkD, Sprite[] walkL, Sprite[] walkR,
         float interval)
     {
+        SetupPlayerAnimations(idleD, idleL, idleR, idleD, walkD, walkL, walkR, walkD, interval);
+    }
+
+    /// <summary>
+    /// Configura animación de personaje en las 4 direcciones (abajo, izquierda, derecha, arriba).
+    /// </summary>
+    public void SetupPlayerAnimations(
+        Sprite[] idleD, Sprite[] idleL, Sprite[] idleR, Sprite[] idleU,
+        Sprite[] walkD, Sprite[] walkL, Sprite[] walkR, Sprite[] walkU,
+        float interval)
+    {
         mode           = Mode.Player;
         idleDown       = idleD;
         idleLeft       = idleL;
         idleRight      = idleR;
+        idleUp         = idleU;
         walkDown       = walkD;
         walkLeft       = walkL;
         walkRight      = walkR;
+        walkUp         = walkU;
         playerInterval = interval > 0f ? interval : 0.15f;
         isWalking      = false;
         currentDir     = Vector2.down;
@@ -97,10 +110,21 @@ public class SpriteAnimator : MonoBehaviour
     /// </summary>
     public void SetDirection(Vector2 dir, bool walking)
     {
-        bool changed = (dir != currentDir) || (walking != isWalking);
-        currentDir = dir;
+        Vector2 cardinal = ToCardinal(dir);
+        bool changed = (cardinal != currentDir) || (walking != isWalking);
+        currentDir = cardinal;
         isWalking  = walking;
-        if (changed) { frameIdx = 0; timer = 0f; }
+        if (sr != null)
+            sr.flipX = (currentDir == Vector2.left);
+        if (changed) { frameIdx = 0; timer = 0f; ApplyFrame(); }
+    }
+
+    private static Vector2 ToCardinal(Vector2 dir)
+    {
+        if (dir.sqrMagnitude < 0.0001f) return Vector2.down;
+        if (Mathf.Abs(dir.x) >= Mathf.Abs(dir.y))
+            return dir.x < 0f ? Vector2.left : Vector2.right;
+        return dir.y > 0f ? Vector2.up : Vector2.down;
     }
 
     /// <summary>
@@ -179,16 +203,16 @@ public class SpriteAnimator : MonoBehaviour
     {
         if (isWalking)
         {
-            if (currentDir == Vector2.left)  return walkLeft  ?? walkDown;
+            if (currentDir == Vector2.left)  return walkLeft  ?? walkRight ?? walkDown;
             if (currentDir == Vector2.right) return walkRight ?? walkDown;
-            if (currentDir == Vector2.up)    return walkDown; // Fallback
+            if (currentDir == Vector2.up)    return walkUp    ?? walkDown;
             return walkDown;
         }
         else
         {
-            if (currentDir == Vector2.left)  return idleLeft  ?? idleDown;
+            if (currentDir == Vector2.left)  return idleLeft  ?? idleRight ?? idleDown;
             if (currentDir == Vector2.right) return idleRight ?? idleDown;
-            if (currentDir == Vector2.up)    return idleDown;
+            if (currentDir == Vector2.up)    return idleUp    ?? idleDown;
             return idleDown;
         }
     }

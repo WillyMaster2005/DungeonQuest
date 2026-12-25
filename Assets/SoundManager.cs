@@ -1,4 +1,6 @@
 ﻿using UnityEngine;
+using System.Collections;
+using System.Collections.Generic;
 
 /// <summary>
 /// Genera y reproduce efectos de sonido 8-bit por sintesis PCM sin archivos externos.
@@ -11,6 +13,10 @@ public class SoundManager : MonoBehaviour
     [Range(0f, 1f)] public float volume = 0.45f;
     [Range(0f, 1f)] public float musicVolume = 0.42f;
     public bool playMusic = true;
+    [Tooltip("Segundos mínimos reproduciendo la pista actual antes de cambiar automáticamente al cambiar de bioma.")]
+    public float minSecondsBeforeBiomeSwitch = 60f;
+    [Tooltip("Duración del fade suave al cambiar de pista.")]
+    public float crossfadeDuration = 1.2f;
 
     public enum SoundType
     {
@@ -23,10 +29,28 @@ public class SoundManager : MonoBehaviour
         MenuClick,  // Click en menu
         LevelStart, // Iniciar nivel
         Victory,    // Victoria con fanfara
+        Hover,      // Tick sutil al pasar sobre botones UI
     }
+
+    public static event System.Action<string> OnTrackChanged;
+
+    public enum MusicBiome
+    {
+        Dungeon,
+        Volcanic,
+        Crystal
+    }
+
+    public static bool IsMuted { get; private set; } = false;
 
     private AudioSource src;
     private AudioSource musicSrc;
+    private MusicBiome currentBiome = MusicBiome.Dungeon;
+    private float lastMusicSwitchTime = -999f;
+    private float lastHoverSoundTime = -10f;
+    private Coroutine musicFadeCoroutine;
+    private readonly Dictionary<SoundType, AudioClip> sfxCache = new Dictionary<SoundType, AudioClip>();
+    private readonly Dictionary<MusicBiome, AudioClip> musicCache = new Dictionary<MusicBiome, AudioClip>();
 
     private void Awake()
     {
@@ -41,18 +65,163 @@ public class SoundManager : MonoBehaviour
         musicSrc.playOnAwake = false;
         musicSrc.volume = musicVolume;
 
+        AudioListener.volume = IsMuted ? 0f : 1f;
+
         if (playMusic)
             StartMusic();
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance != this) return;
+        foreach (var clip in sfxCache.Values) if (clip != null) Destroy(clip);
+        foreach (var clip in musicCache.Values) if (clip != null) Destroy(clip);
+        sfxCache.Clear();
+        musicCache.Clear();
+    }
+
+    public static void ToggleMute()
+    {
+        SetMuted(!IsMuted);
+    }
+
+    public static void SetMuted(bool muted)
+    {
+        IsMuted = muted;
+        AudioListener.volume = muted ? 0f : 1f;
+        if (!muted && Instance != null)
+            Instance.Play(SoundType.MenuClick);
     }
 
     public void StartMusic()
     {
         if (musicSrc == null) return;
         if (musicSrc.clip == null)
-            musicSrc.clip = BuildDungeonMusicLoop();
+            musicSrc.clip = GetOrBuildMusic(currentBiome);
         musicSrc.volume = musicVolume;
         if (!musicSrc.isPlaying)
+        {
             musicSrc.Play();
+            lastMusicSwitchTime = Time.unscaledTime;
+        }
+    }
+
+    public void SetBiomeMusic(string levelId, bool force = false)
+    {
+        MusicBiome next = GetBiomeForLevel(levelId);
+        if (musicSrc == null) return;
+
+        // Si aún no ha sonado ninguna pista, iniciar de inmediato
+        if (musicSrc.clip == null || !musicSrc.isPlaying)
+        {
+            currentBiome = next;
+            musicSrc.clip = GetOrBuildMusic(currentBiome);
+            musicSrc.volume = musicVolume;
+            lastMusicSwitchTime = Time.unscaledTime;
+            if (playMusic) musicSrc.Play();
+            return;
+        }
+
+        if (next == currentBiome) return;
+
+        // Evitar cambios constantes de canción al pasar niveles rápidos
+        if (!force && (Time.unscaledTime - lastMusicSwitchTime) < minSecondsBeforeBiomeSwitch)
+            return;
+
+        SwitchToBiome(next);
+    }
+
+    /// <summary>Cambia manualmente a la siguiente pista de bioma con transición suave.</summary>
+    public void NextTrack()
+    {
+        int nextIdx = ((int)currentBiome + 1) % 3;
+        SwitchToBiome((MusicBiome)nextIdx);
+    }
+
+    public static string GetBiomeDisplayName(MusicBiome biome)
+    {
+        switch (biome)
+        {
+            case MusicBiome.Volcanic: return "Forja Volcánica";
+            case MusicBiome.Crystal:  return "Salón de Cristal";
+            default:                  return "Criptas de Ónix";
+        }
+    }
+
+    public string GetCurrentTrackDisplayName() => GetBiomeDisplayName(currentBiome);
+
+    private void SwitchToBiome(MusicBiome next)
+    {
+        currentBiome = next;
+        lastMusicSwitchTime = Time.unscaledTime;
+        OnTrackChanged?.Invoke(GetBiomeDisplayName(next));
+        if (musicFadeCoroutine != null) StopCoroutine(musicFadeCoroutine);
+        musicFadeCoroutine = StartCoroutine(FadeToBiomeRoutine(next));
+    }
+
+    private IEnumerator FadeToBiomeRoutine(MusicBiome targetBiome)
+    {
+        float half = Mathf.Max(0.15f, crossfadeDuration * 0.5f);
+        float startVol = musicSrc.volume;
+        float t = 0f;
+        while (t < half)
+        {
+            t += Time.unscaledDeltaTime;
+            musicSrc.volume = Mathf.Lerp(startVol, 0f, t / half);
+            yield return null;
+        }
+
+        musicSrc.clip = GetOrBuildMusic(targetBiome);
+        if (playMusic) musicSrc.Play();
+
+        t = 0f;
+        while (t < half)
+        {
+            t += Time.unscaledDeltaTime;
+            musicSrc.volume = Mathf.Lerp(0f, musicVolume, t / half);
+            yield return null;
+        }
+        musicSrc.volume = musicVolume;
+        musicFadeCoroutine = null;
+    }
+
+    private static MusicBiome GetBiomeForLevel(string levelId)
+    {
+        switch (levelId)
+        {
+            case "level_01": // Pantano
+            case "level_03": // Torre de Cristal
+            case "level_07": // Ciudadela
+            case "level_11": // Prisión de Cristal
+                return MusicBiome.Crystal;
+
+            case "level_02": // Mazmorra Volcánica
+            case "level_05": // Doble Desvío
+            case "level_09": // Bastión Final
+            case "level_10": // Serpiente de Magma
+            case "level_12": // Puente de Ceniza
+            case "level_14": // Abismo del Maestro
+                return MusicBiome.Volcanic;
+
+            default:
+                return MusicBiome.Dungeon;
+        }
+    }
+
+    private AudioClip GetOrBuildMusic(MusicBiome biome)
+    {
+        if (musicCache.TryGetValue(biome, out var cached) && cached != null)
+            return cached;
+
+        AudioClip clip;
+        switch (biome)
+        {
+            case MusicBiome.Volcanic: clip = BuildVolcanicMusicLoop(); break;
+            case MusicBiome.Crystal:  clip = BuildCrystalMusicLoop();  break;
+            default:                  clip = BuildDungeonMusicLoop();  break;
+        }
+        musicCache[biome] = clip;
+        return clip;
     }
 
     public void StopMusic()
@@ -64,8 +233,17 @@ public class SoundManager : MonoBehaviour
     public void Play(SoundType type)
     {
         if (src == null) return;
-        AudioClip clip = BuildClip(type);
-        src.volume = volume;
+        if (type == SoundType.Hover)
+        {
+            if (Time.unscaledTime - lastHoverSoundTime < 0.06f) return;
+            lastHoverSoundTime = Time.unscaledTime;
+        }
+        if (!sfxCache.TryGetValue(type, out AudioClip clip) || clip == null)
+        {
+            clip = BuildClip(type);
+            sfxCache[type] = clip;
+        }
+        src.volume = type == SoundType.Hover ? volume * 0.28f : volume;
         src.PlayOneShot(clip);
     }
 
@@ -86,6 +264,7 @@ public class SoundManager : MonoBehaviour
             case SoundType.MenuClick:   data = SynthMenuClick();  break;
             case SoundType.LevelStart:  data = SynthLevelStart(); break;
             case SoundType.Victory:     data = SynthVictory();    break;
+            case SoundType.Hover:       data = SynthHover();      break;
             default:                    data = SynthMenuClick();  break;
         }
         var clip = AudioClip.Create(type.ToString(), data.Length, 1, SR, false);
@@ -121,6 +300,21 @@ public class SoundManager : MonoBehaviour
     }
 
     // ── Sonidos individuales ─────────────────────────────────────────────
+
+    // Hover UI: tick suave tipo chiptune
+    private float[] SynthHover()
+    {
+        float dur = 0.028f;
+        int n = (int)(SR * dur);
+        var d = new float[n];
+        for (int i = 0; i < n; i++)
+        {
+            float t = (float)i / SR;
+            float env = 1f - (t / dur);
+            d[i] = Tri(t, 760f) * env * 0.45f;
+        }
+        return d;
+    }
 
     // Paso: click corto de baja frecuencia
     private float[] SynthStep()
@@ -378,6 +572,126 @@ public class SoundManager : MonoBehaviour
         }
 
         var clip = AudioClip.Create("DungeonMusic8Bit", totalSamples, 1, SR, false);
+        clip.SetData(mix, 0);
+        return clip;
+    }
+
+    // ── Música 8-bit bioma Volcánico (Mi frigio/menor, ~132 BPM) ────────
+    private AudioClip BuildVolcanicMusicLoop()
+    {
+        float E4 = 329.63f, F4 = 349.23f, G4 = 392.00f, A4 = 440.00f, B4 = 493.88f, C5 = 523.25f, D5 = 587.33f, E5 = 659.25f;
+        float[] lead = {
+            E4, 0,  F4, G4,  A4, 0,  G4, F4,   E4, 0,  B4, 0,  A4, G4, F4, 0,
+            E4, 0,  G4, B4,  C5, 0,  B4, A4,   G4, 0,  F4, E4, F4, 0,  0,  0,
+            E5, 0,  D5, C5,  B4, 0,  C5, B4,   A4, 0,  G4, F4, G4, 0,  A4, 0,
+            B4, 0,  A4, G4,  F4, 0,  G4, F4,   E4, 0,  F4, 0,  E4, 0,  0,  0
+        };
+
+        float E2 = 82.41f, F2 = 87.31f, G2 = 98.00f, A2 = 110.00f, B2 = 123.47f, C3 = 130.81f;
+        float[] bass = {
+            E2, E2, B2, E2,  E2, E2, C3, B2,   F2, F2, C3, F2,  E2, E2, B2, E2,
+            E2, E2, G2, E2,  A2, A2, E2, A2,   G2, G2, B2, G2,  F2, F2, C3, F2,
+            E2, E2, B2, E2,  A2, A2, E2, A2,   F2, F2, C3, F2,  G2, G2, B2, G2,
+            B2, B2, F2, B2,  F2, F2, G2, F2,   E2, 0,  B2, 0,   E2, 0,  0,  0
+        };
+
+        float[] arp = {
+            E4*0.5f, G4*0.5f, B4*0.5f, G4*0.5f,  E4*0.5f, G4*0.5f, B4*0.5f, G4*0.5f,
+            F4*0.5f, A4*0.5f, C5*0.5f, A4*0.5f,  E4*0.5f, G4*0.5f, B4*0.5f, G4*0.5f,
+            E4*0.5f, G4*0.5f, B4*0.5f, G4*0.5f,  A4*0.5f, C5*0.5f, E4,      C5*0.5f,
+            G4*0.5f, B4*0.5f, D5*0.5f, B4*0.5f,  F4*0.5f, A4*0.5f, C5*0.5f, 0,
+            E4*0.5f, G4*0.5f, B4*0.5f, G4*0.5f,  A4*0.5f, C5*0.5f, E4,      C5*0.5f,
+            F4*0.5f, A4*0.5f, C5*0.5f, A4*0.5f,  G4*0.5f, B4*0.5f, D5*0.5f, B4*0.5f,
+            B4*0.5f, D5*0.5f, F4,      D5*0.5f,  F4*0.5f, A4*0.5f, G4*0.5f, F4*0.5f,
+            E4*0.5f, G4*0.5f, B4*0.5f, G4*0.5f,  E4*0.5f, B4*0.5f, E4*0.5f, 0
+        };
+
+        return SynthesizeMusicLoop("VolcanicMusic8Bit", 0.227f, lead, bass, arp, 0.50f);
+    }
+
+    // ── Música 8-bit bioma Cristal/Pantano (La menor, ~100 BPM) ─────────
+    private AudioClip BuildCrystalMusicLoop()
+    {
+        float A4 = 440.00f, B4 = 493.88f, C5 = 523.25f, D5 = 587.33f, E5 = 659.25f, F5 = 698.46f, G5 = 783.99f;
+        float[] lead = {
+            A4, 0,  C5, 0,   E5, 0,  D5, C5,   B4, 0,  0,  G5,  E5, 0,  0,  0,
+            F5, 0,  E5, D5,  C5, 0,  D5, E5,   D5, 0,  C5, B4,  C5, 0,  0,  0,
+            E5, 0,  C5, 0,   A4, 0,  C5, E5,   F5, 0,  C5, 0,   A4, 0,  B4, 0,
+            C5, 0,  D5, E5,  B4, 0,  G5, F5,   E5, 0,  B4, 0,   A4, 0,  0,  0
+        };
+
+        float A2 = 110.00f, C3 = 130.81f, D3 = 146.83f, E3 = 164.81f, F3 = 174.61f, G2 = 98.00f;
+        float[] bass = {
+            A2, 0,  E3, 0,   A2, 0,  E3, 0,    G2, 0,  D3, 0,   G2, 0,  D3, 0,
+            F3, 0,  C3, 0,   F3, 0,  C3, 0,    G2, 0,  D3, 0,   E3, 0,  B4*0.25f, 0,
+            A2, 0,  E3, 0,   A2, 0,  E3, 0,    F3, 0,  C3, 0,   F3, 0,  C3, 0,
+            D3, 0,  A2, 0,   G2, 0,  D3, 0,    E3, 0,  0,  0,   A2, 0,  0,  0
+        };
+
+        float[] arp = {
+            A4*0.5f, C5*0.5f, E5*0.5f, C5*0.5f,  A4*0.5f, C5*0.5f, E5*0.5f, C5*0.5f,
+            G2*2f,   B4*0.5f, D5*0.5f, B4*0.5f,  G2*2f,   B4*0.5f, D5*0.5f, B4*0.5f,
+            F5*0.25f,A4*0.5f, C5*0.5f, A4*0.5f,  F5*0.25f,A4*0.5f, C5*0.5f, A4*0.5f,
+            G2*2f,   B4*0.5f, D5*0.5f, B4*0.5f,  E5*0.25f,B4*0.5f, E5*0.5f, 0,
+            A4*0.5f, C5*0.5f, E5*0.5f, C5*0.5f,  A4*0.5f, C5*0.5f, E5*0.5f, C5*0.5f,
+            F5*0.25f,A4*0.5f, C5*0.5f, A4*0.5f,  F5*0.25f,A4*0.5f, C5*0.5f, A4*0.5f,
+            D5*0.5f, F5*0.25f,A4*0.5f, F5*0.25f, G2*2f,   B4*0.5f, D5*0.5f, B4*0.5f,
+            E5*0.25f,B4*0.5f, E5*0.5f, B4*0.5f,  A4*0.5f, C5*0.5f, A4*0.5f, 0
+        };
+
+        return SynthesizeMusicLoop("CrystalMusic8Bit", 0.30f, lead, bass, arp, 0.125f);
+    }
+
+    private AudioClip SynthesizeMusicLoop(string name, float stepDur, float[] lead, float[] bass, float[] arp, float leadDuty)
+    {
+        int totalSteps = lead.Length;
+        float totalDur = stepDur * totalSteps;
+        int totalSamples = Mathf.CeilToInt(SR * totalDur);
+        float[] mix = new float[totalSamples];
+
+        for (int s = 0; s < totalSteps; s++)
+        {
+            int start = Mathf.RoundToInt(s * stepDur * SR);
+            int end = Mathf.Min(totalSamples, Mathf.RoundToInt((s + 1) * stepDur * SR));
+            float lf = lead[s];
+            float bf = bass[s];
+            float af = arp[s];
+
+            for (int i = start; i < end; i++)
+            {
+                float lt = (float)(i - start) / SR;
+                float tGlobal = (float)i / SR;
+                float sample = 0f;
+
+                if (lf > 0f)
+                {
+                    float e = Env(lt, stepDur, 0.008f, 0.04f, 0.70f, 0.05f);
+                    sample += (Square(tGlobal, lf, leadDuty) * 0.34f + Tri(tGlobal, lf) * 0.24f) * e;
+                }
+                if (bf > 0f)
+                {
+                    float e = Env(lt, stepDur, 0.006f, 0.03f, 0.75f, 0.04f);
+                    sample += Tri(tGlobal, bf) * 0.44f * e;
+                }
+                if (af > 0f)
+                {
+                    float e = Env(lt, stepDur, 0.005f, 0.03f, 0.38f, 0.04f);
+                    sample += Square(tGlobal, af, 0.125f) * 0.17f * e;
+                }
+
+                mix[i] = Mathf.Clamp(sample, -0.95f, 0.95f);
+            }
+        }
+
+        int fade = Mathf.Min(128, totalSamples / 4);
+        for (int i = 0; i < fade; i++)
+        {
+            float w = (float)i / fade;
+            mix[i] *= w;
+            mix[totalSamples - 1 - i] *= w;
+        }
+
+        var clip = AudioClip.Create(name, totalSamples, 1, SR, false);
         clip.SetData(mix, 0);
         return clip;
     }

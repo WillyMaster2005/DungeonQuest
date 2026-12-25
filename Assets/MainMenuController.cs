@@ -1,214 +1,167 @@
 using UnityEngine;
+using UnityEngine.UIElements;
 
-/// <summary>Menú principal moderno estilo RPG indie con alto contraste y bordes exactos de 1-2px.</summary>
+/// <summary>Menú principal basado en UI Toolkit (pixel art 9-slice + banner + transiciones suaves).</summary>
 public class MainMenuController : MonoBehaviour
 {
     public static bool IsMenuOpen = true;
 
-    private Texture2D iconPlay, iconExit, iconChest, iconTrophy, iconBook;
-    private GUIStyle titleStyle, subtitleStyle, bodyStyle, primaryBtnStyle, secondaryBtnStyle, infoStyle;
-    private GUIStyle invisibleBtn;
-    private bool stylesReady = false;
-
-    private static readonly Color ColBackdrop  = new Color(0.03f, 0.02f, 0.06f, 0.72f);
-    private static readonly Color ColPanel     = new Color(0.08f, 0.065f, 0.12f, 0.96f);
-    private static readonly Color ColPlate     = new Color(0.12f, 0.10f, 0.18f, 1.00f);
-    private static readonly Color ColGold      = new Color(0.96f, 0.77f, 0.32f, 1.00f);
-    private static readonly Color ColGoldDim   = new Color(0.75f, 0.56f, 0.18f, 0.85f);
-    private static readonly Color ColGoldHover = new Color(1.00f, 0.85f, 0.45f, 1.00f);
-    private static readonly Color ColBorderDim = new Color(0.32f, 0.26f, 0.44f, 0.80f);
-    private static readonly Color ColText      = new Color(0.94f, 0.92f, 0.89f, 1.00f);
-    private static readonly Color ColTextMuted = new Color(0.66f, 0.63f, 0.74f, 1.00f);
-    private static readonly Color ColDarkInk   = new Color(0.11f, 0.08f, 0.02f, 1.00f);
+    private VisualElement menuLayer;
+    private VisualElement cardEl;
+    private Label progressLabel;
+    private bool built = false;
 
     private void Awake() { IsMenuOpen = true; Time.timeScale = 0f; }
 
     private void Start()
     {
         if (JuiceManager.Instance != null) JuiceManager.Instance.enabled = false;
+        BuildMenu();
     }
 
-    private void InitStyles()
+    private void BuildMenu()
     {
-        if (stylesReady) return;
-        stylesReady = true;
+        if (built) return;
+        built = true;
 
-        iconPlay   = LoadMenuIcon("Play");
-        iconExit   = LoadMenuIcon("Exit");
-        iconChest  = LoadMenuIcon("ChestTreasure");
-        iconTrophy = LoadMenuIcon("Trophy");
-        iconBook   = LoadMenuIcon("Book");
+        var host = DungeonUIToolkitRoot.Ensure();
+        PixelUITheme.EnsureLoaded();
+        menuLayer = host.MenuLayer;
+        menuLayer.Clear();
 
-        titleStyle = new GUIStyle { fontSize = 24, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        titleStyle.normal.textColor = ColGold;
+        cardEl = new VisualElement();
+        cardEl.AddToClassList("dq-panel");
+        cardEl.AddToClassList("dq-menu-card");
+        DungeonUIToolkitRoot.SetBg(cardEl, PixelUITheme.PanelFrameTex);
+        menuLayer.Add(cardEl);
 
-        subtitleStyle = new GUIStyle { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        subtitleStyle.normal.textColor = ColTextMuted;
+        // Banner dorado de cinta
+        var banner = new VisualElement();
+        banner.AddToClassList("dq-menu-banner");
+        DungeonUIToolkitRoot.SetBg(banner, PixelUITheme.BannerTex);
+        banner.Add(DungeonUIToolkitRoot.MakeIcon(PixelUITheme.LoadEssentialIcon("ChestTreasure"), "dq-star-lg"));
+        var title = new Label("DUNGEON QUEST");
+        title.AddToClassList("dq-menu-title");
+        banner.Add(title);
+        banner.Add(DungeonUIToolkitRoot.MakeIcon(PixelUITheme.LoadEssentialIcon("Trophy"), "dq-star-lg"));
+        cardEl.Add(banner);
 
-        bodyStyle = new GUIStyle { fontSize = 13, wordWrap = true, alignment = TextAnchor.MiddleCenter };
-        bodyStyle.normal.textColor = ColText;
+        var sub = new Label("Mago vs Laberinto · Inteligencia Artificial");
+        sub.AddToClassList("dq-menu-subtitle");
+        cardEl.Add(sub);
 
-        primaryBtnStyle = new GUIStyle { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        primaryBtnStyle.normal.textColor = ColDarkInk;
+        // Placa de progreso global
+        var pill = new VisualElement();
+        pill.AddToClassList("dq-card");
+        pill.AddToClassList("dq-progress-pill");
+        DungeonUIToolkitRoot.SetBg(pill, PixelUITheme.CardFrameTex);
+        var pStar = DungeonUIToolkitRoot.MakeIcon(PixelUITheme.StarFullTex, "dq-star-md");
+        pStar.style.marginRight = 6;
+        pill.Add(pStar);
+        progressLabel = new Label("0 / 45 estrellas · 0 / 15 mapas");
+        progressLabel.AddToClassList("dq-level-meta");
+        progressLabel.style.marginRight = 0;
+        pill.Add(progressLabel);
+        cardEl.Add(pill);
 
-        secondaryBtnStyle = new GUIStyle { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        secondaryBtnStyle.normal.textColor = ColText;
+        cardEl.Add(DungeonUIToolkitRoot.MakeOrnateDivider());
 
-        infoStyle = new GUIStyle { fontSize = 10, wordWrap = true, alignment = TextAnchor.MiddleCenter };
-        infoStyle.normal.textColor = new Color(0.55f, 0.52f, 0.62f, 1f);
-
-        invisibleBtn = new GUIStyle();
-        invisibleBtn.normal.background = null;
-        invisibleBtn.hover.background = null;
-        invisibleBtn.active.background = null;
-    }
-
-    private void OnGUI()
-    {
-        if (!IsMenuOpen) return;
-        if (TutorialLoreOverlay.IsOpen || ScoresOverlay.IsOpen) return;
-        InitStyles();
-
-        int sw = Screen.width, sh = Screen.height;
-        DrawRect(new Rect(0, 0, sw, sh), ColBackdrop);
-
-        float pw = Mathf.Min(420f, sw - 40f);
-        float ph = 492f;
-        float px = (sw - pw) * 0.5f;
-        float py = (sh - ph) * 0.5f;
-
-        GUI.BeginGroup(new Rect(px, py, pw, ph));
-
-        // Tarjeta principal limpia con borde fino dorado
-        DrawRect(new Rect(0, 0, pw, ph), ColPanel);
-        DrawOutline(new Rect(0, 0, pw, ph), ColGoldDim, 1f);
-        DrawRect(new Rect(1, 1, pw - 2f, 2f), new Color(ColGold.r, ColGold.g, ColGold.b, 0.45f));
-
-        float mx = 26f, mw = pw - 52f, cy = 26f;
-
-        // Encabezado con alto contraste (oro sobre oscuro)
-        Rect titleRect = new Rect(mx, cy, mw, 56f);
-        DrawRect(titleRect, ColPlate);
-        DrawOutline(titleRect, ColGoldDim, 1f);
-        if (iconChest != null && Event.current.type == EventType.Repaint)
-            GUI.DrawTexture(new Rect(mx + 16f, cy + 16f, 24f, 24f), iconChest);
-        if (iconTrophy != null && Event.current.type == EventType.Repaint)
-            GUI.DrawTexture(new Rect(mx + mw - 40f, cy + 16f, 24f, 24f), iconTrophy);
-        GUI.Label(titleRect, "DUNGEON QUEST", titleStyle);
-        cy += 64f;
-
-        // Subtítulo
-        GUI.Label(new Rect(mx, cy, mw, 22f), "Mago vs Laberinto · Inteligencia Artificial", subtitleStyle);
-        cy += 30f;
-
-        // Divisor fino
-        DrawRect(new Rect(mx, cy, mw, 1f), new Color(ColGoldDim.r, ColGoldDim.g, ColGoldDim.b, 0.40f));
-        cy += 18f;
-
-        // Descripción corregida
-        GUI.Label(new Rect(mx, cy, mw, 86f),
-            "Guía al Mago por mazmorras llenas de lava y muros.\n" +
+        // Descripción en placa
+        var descCard = new VisualElement();
+        descCard.AddToClassList("dq-card");
+        descCard.AddToClassList("dq-menu-desc-card");
+        DungeonUIToolkitRoot.SetBg(descCard, PixelUITheme.CardFrameTex);
+        var desc = new Label(
+            "Guía al Mago por 15 mazmorras llenas de lava y muros.\n" +
             "Usa hechizos de Atracción y Repulsión para\n" +
             "enseñarle el camino al cofre del tesoro.\n" +
-            "El agente aprende y mejora en cada intento.",
-            bodyStyle);
-        cy += 100f;
+            "¡Domina el Q-Learning y consigue las 3 estrellas!");
+        desc.AddToClassList("dq-menu-desc");
+        descCard.Add(desc);
+        cardEl.Add(descCard);
 
-        // Botón primario: INICIAR MAZMORRA
-        if (DrawPrimaryBtn(new Rect(mx, cy, mw, 48f), "INICIAR MAZMORRA", iconPlay))
+        // Botón primario dorado
+        var playBtn = MakeButton("INICIAR MAZMORRA", PixelUITheme.LoadEssentialIcon("Play"), true, () =>
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.LevelStart);
             StartGame();
-        }
-        cy += 58f;
+        });
+        playBtn.AddToClassList("dq-menu-primary-btn");
+        cardEl.Add(playBtn);
 
-        // Botones secundarios lado a lado: TUTORIAL / SCORES
-        float halfW = (mw - 8f) * 0.5f;
-        if (DrawSecondaryBtn(new Rect(mx, cy, halfW, 38f), "GUÍA Y LORE", iconBook))
+        // Botones secundarios lado a lado
+        var secRow = new VisualElement();
+        secRow.AddToClassList("dq-row");
+        cardEl.Add(secRow);
+
+        var loreBtn = MakeButton("GUÍA Y LORE", PixelUITheme.LoadEssentialIcon("Book"), false, () =>
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
             TutorialLoreOverlay.Open(0);
-        }
-        if (DrawSecondaryBtn(new Rect(mx + halfW + 8f, cy, halfW, 38f), "SCORES", iconTrophy))
+        });
+        loreBtn.AddToClassList("dq-menu-sec-btn");
+        loreBtn.style.marginRight = 8;
+        secRow.Add(loreBtn);
+
+        var scoresBtn = MakeButton("SCORES", PixelUITheme.LoadEssentialIcon("Trophy"), false, () =>
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
             ScoresOverlay.Open();
-        }
-        cy += 48f;
+        });
+        scoresBtn.AddToClassList("dq-menu-sec-btn");
+        secRow.Add(scoresBtn);
 
-        // Botón secundario: SALIR DEL JUEGO
-        if (DrawSecondaryBtn(new Rect(mx, cy, mw, 38f), "SALIR DEL JUEGO", iconExit))
+        // Salir
+        var exitBtn = MakeButton("SALIR DEL JUEGO", PixelUITheme.LoadEssentialIcon("Exit"), false, () =>
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
             Application.Quit();
-        }
-        cy += 48f;
+        });
+        exitBtn.AddToClassList("dq-menu-exit-btn");
+        cardEl.Add(exitBtn);
 
-        // Pie
-        GUI.Label(new Rect(mx, cy, mw, 20f), "Proyecto IA  ·  Q-Learning  ·  A* Warm-Start", infoStyle);
-
-        GUI.EndGroup();
+        var footer = new Label("Proyecto IA · Q-Learning · Música 8-bit · [N] Pista · [M] Silencio");
+        footer.AddToClassList("dq-menu-footer");
+        cardEl.Add(footer);
     }
 
-    private bool DrawPrimaryBtn(Rect r, string label, Texture2D icon)
+    private void Update()
     {
-        bool hover = r.Contains(Event.current.mousePosition);
-        if (Event.current.type == EventType.Repaint)
-        {
-            DrawRect(r, hover ? ColGoldHover : ColGold);
-            DrawOutline(r, new Color(0.45f, 0.32f, 0.06f, 1f), 1f);
-            if (icon != null)
-            {
-                GUI.color = ColDarkInk;
-                GUI.DrawTexture(new Rect(r.x + 22f, r.y + (r.height - 20f) * 0.5f, 20f, 20f), icon);
-                GUI.color = Color.white;
-            }
-        }
-        GUI.Label(r, label, primaryBtnStyle);
-        return GUI.Button(r, GUIContent.none, invisibleBtn);
+        if (!built) BuildMenu();
+        if (menuLayer == null) return;
+
+        bool visible = IsMenuOpen && !TutorialLoreOverlay.IsOpen && !ScoresOverlay.IsOpen;
+        DungeonUIToolkitRoot.SetOverlayVisible(menuLayer, cardEl, visible);
+        if (!visible) return;
+
+        var gc = GameController.Instance;
+        int totalLevels = (gc != null && gc.levelDefinitions != null && gc.levelDefinitions.Length > 0)
+            ? gc.levelDefinitions.Length : 15;
+        int totalStars = gc != null ? gc.GetTotalStars() : 0;
+        int completed = gc != null ? gc.GetCompletedLevelCount() : 0;
+        progressLabel.text = $"{totalStars} / {totalLevels * 3} estrellas  ·  {completed} / {totalLevels} mapas";
+        progressLabel.style.color = totalStars > 0 ? PixelUITheme.GoldBright : PixelUITheme.MutedText;
     }
 
-    private bool DrawSecondaryBtn(Rect r, string label, Texture2D icon)
+    private Button MakeButton(string text, Texture2D iconTex, bool isGold, System.Action onClick)
     {
-        bool hover = r.Contains(Event.current.mousePosition);
-        if (Event.current.type == EventType.Repaint)
-        {
-            DrawRect(r, hover ? new Color(0.18f, 0.14f, 0.25f, 1f) : ColPlate);
-            DrawOutline(r, hover ? ColGoldDim : ColBorderDim, 1f);
-            if (icon != null)
-            {
-                GUI.color = hover ? ColGold : ColTextMuted;
-                GUI.DrawTexture(new Rect(r.x + 22f, r.y + (r.height - 18f) * 0.5f, 18f, 18f), icon);
-                GUI.color = Color.white;
-            }
-        }
-        GUIStyle s = new GUIStyle(secondaryBtnStyle);
-        s.normal.textColor = hover ? ColGold : ColText;
-        GUI.Label(r, label, s);
-        return GUI.Button(r, GUIContent.none, invisibleBtn);
-    }
+        var btn = new Button(onClick);
+        btn.AddToClassList("dq-btn");
+        if (isGold) btn.AddToClassList("dq-btn-gold");
+        DungeonUIToolkitRoot.SetBg(btn, isGold ? PixelUITheme.ButtonGoldTex : PixelUITheme.ButtonDarkTex);
 
-    private void DrawRect(Rect r, Color c)
-    {
-        Color prev = GUI.color;
-        GUI.color = c;
-        GUI.DrawTexture(r, Texture2D.whiteTexture);
-        GUI.color = prev;
-    }
+        var ic = DungeonUIToolkitRoot.MakeIcon(iconTex, "dq-spell-icon", isGold ? PixelUITheme.DarkInk : PixelUITheme.Parchment);
+        ic.style.width = isGold ? 18 : 15;
+        ic.style.height = isGold ? 18 : 15;
+        ic.style.marginRight = 8;
+        btn.Add(ic);
 
-    private void DrawOutline(Rect r, Color c, float t)
-    {
-        DrawRect(new Rect(r.x, r.y, r.width, t), c);
-        DrawRect(new Rect(r.x, r.y + r.height - t, r.width, t), c);
-        DrawRect(new Rect(r.x, r.y, t, r.height), c);
-        DrawRect(new Rect(r.x + r.width - t, r.y, t, r.height), c);
-    }
-
-    private Texture2D LoadMenuIcon(string name)
-    {
-        Texture2D tex = Resources.Load<Texture2D>("utiliza/icons/Icons_Essential/v1.2/Icons/" + name);
-        if (tex != null) tex.filterMode = FilterMode.Point;
-        return tex;
+        var lbl = new Label(text);
+        lbl.AddToClassList(isGold ? "dq-btn-gold-label" : "dq-btn-dark-label");
+        lbl.pickingMode = PickingMode.Ignore;
+        btn.Add(lbl);
+        DungeonUIToolkitRoot.AttachHoverSfx(btn);
+        return btn;
     }
 
     private void StartGame()

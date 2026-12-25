@@ -1,35 +1,21 @@
 using UnityEngine;
+using UnityEngine.UIElements;
 
 /// <summary>
-/// Overlay elegante de Lore y Tutorial interactivo (dos pestañas) con el mismo estilo visual del HUD.
+/// Grimorio abierto basado en UI Toolkit (UI_TravelBook_BookCover01a + páginas izquierda/derecha).
+/// Página izquierda = Guía rápida de 3 pasos · Página derecha = Lore de las Criptas de Ónix.
 /// </summary>
 public class TutorialLoreOverlay : MonoBehaviour
 {
     public static bool IsOpen = false;
-    private static int activeTab = 0; // 0 = Guía Rápida, 1 = Historia
 
-    private Texture2D iconAttract, iconRepel, iconWall, iconEye, iconBook, iconPlay;
-    private GUIStyle titleStyle, tabStyle, headingStyle, bodyStyle, stepNumStyle, btnStyle, invisibleBtn;
-    private bool stylesReady = false;
-
-    private static readonly Color ColBackdrop  = new Color(0.03f, 0.02f, 0.06f, 0.80f);
-    private static readonly Color ColPanel     = new Color(0.085f, 0.068f, 0.125f, 0.98f);
-    private static readonly Color ColCard      = new Color(0.125f, 0.102f, 0.185f, 1.00f);
-    private static readonly Color ColCardHover = new Color(0.180f, 0.148f, 0.260f, 1.00f);
-    private static readonly Color ColGold      = new Color(0.96f, 0.77f, 0.32f, 1.00f);
-    private static readonly Color ColGoldDim   = new Color(0.75f, 0.56f, 0.18f, 0.85f);
-    private static readonly Color ColBorderDim = new Color(0.32f, 0.26f, 0.44f, 0.80f);
-    private static readonly Color ColText      = new Color(0.94f, 0.92f, 0.89f, 1.00f);
-    private static readonly Color ColTextMuted = new Color(0.66f, 0.63f, 0.74f, 1.00f);
-    private static readonly Color ColDarkInk   = new Color(0.11f, 0.08f, 0.02f, 1.00f);
-    private static readonly Color ColAttract   = new Color(0.18f, 0.84f, 0.45f, 1.00f);
-    private static readonly Color ColRepel     = new Color(1.00f, 0.30f, 0.36f, 1.00f);
-    private static readonly Color ColArcane    = new Color(0.74f, 0.46f, 1.00f, 1.00f);
+    private VisualElement bookLayer;
+    private VisualElement wrapEl;
+    private bool built = false;
 
     public static void Open(int tab = 0)
     {
         EnsureInstance();
-        activeTab = Mathf.Clamp(tab, 0, 1);
         IsOpen = true;
     }
 
@@ -40,245 +26,174 @@ public class TutorialLoreOverlay : MonoBehaviour
 
     private static void EnsureInstance()
     {
-        if (FindFirstObjectByType<TutorialLoreOverlay>() == null)
+        var existing = FindFirstObjectByType<TutorialLoreOverlay>();
+        if (existing == null)
         {
             var go = new GameObject("TutorialLoreOverlay");
-            go.AddComponent<TutorialLoreOverlay>();
+            existing = go.AddComponent<TutorialLoreOverlay>();
         }
+        existing.BuildBook();
     }
 
-    private void InitStyles()
+    private void Start()
     {
-        if (stylesReady) return;
-        stylesReady = true;
-
-        iconAttract = LoadIcon("Lightbulb");
-        iconRepel   = LoadIcon("Skull");
-        iconWall    = LoadIcon("Hammer");
-        iconEye     = LoadIcon("Eye");
-        iconBook    = LoadIcon("Book");
-        iconPlay    = LoadIcon("Play");
-
-        titleStyle = new GUIStyle { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-        titleStyle.normal.textColor = ColGold;
-
-        tabStyle = new GUIStyle { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        tabStyle.normal.textColor = ColText;
-
-        headingStyle = new GUIStyle { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-        headingStyle.normal.textColor = ColGold;
-
-        bodyStyle = new GUIStyle { fontSize = 11, wordWrap = true, alignment = TextAnchor.UpperLeft };
-        bodyStyle.normal.textColor = ColText;
-
-        stepNumStyle = new GUIStyle { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        stepNumStyle.normal.textColor = ColDarkInk;
-
-        btnStyle = new GUIStyle { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        btnStyle.normal.textColor = ColDarkInk;
-
-        invisibleBtn = new GUIStyle();
-        invisibleBtn.normal.background = null;
-        invisibleBtn.hover.background = null;
-        invisibleBtn.active.background = null;
+        BuildBook();
     }
 
-    private void OnGUI()
+    private void BuildBook()
     {
-        if (!IsOpen) return;
-        InitStyles();
+        if (built) return;
+        built = true;
 
-        GUI.depth = -100; // Siempre por encima del menú y del HUD
+        var host = DungeonUIToolkitRoot.Ensure();
+        PixelUITheme.EnsureLoaded();
+        bookLayer = host.BookLayer;
+        bookLayer.Clear();
 
-        int sw = Screen.width, sh = Screen.height;
-        DrawRect(new Rect(0, 0, sw, sh), ColBackdrop);
+        wrapEl = new VisualElement();
+        wrapEl.AddToClassList("dq-book-wrap");
+        bookLayer.Add(wrapEl);
 
-        float pw = Mathf.Min(480f, sw - 40f);
-        float ph = Mathf.Min(460f, sh - 40f);
-        float px = (sw - pw) * 0.5f;
-        float py = (sh - ph) * 0.5f;
+        // Tapa de cuero y oro
+        var cover = new VisualElement();
+        cover.AddToClassList("dq-book-cover");
+        DungeonUIToolkitRoot.SetBg(cover, PixelUITheme.BookCoverTex);
+        wrapEl.Add(cover);
 
-        GUI.BeginGroup(new Rect(px, py, pw, ph));
+        // Página izquierda (Tutorial)
+        var leftPage = new VisualElement();
+        leftPage.AddToClassList("dq-book-page");
+        DungeonUIToolkitRoot.SetBg(leftPage, PixelUITheme.BookLeftTex);
+        cover.Add(leftPage);
 
-        DrawRect(new Rect(0, 0, pw, ph), ColPanel);
-        DrawOutline(new Rect(0, 0, pw, ph), ColGoldDim, 1f);
-        DrawRect(new Rect(1, 1, pw - 2f, 2f), new Color(ColGold.r, ColGold.g, ColGold.b, 0.45f));
+        var leftTitle = new Label("GUÍA RÁPIDA");
+        leftTitle.AddToClassList("dq-book-title");
+        leftPage.Add(leftTitle);
 
-        float mx = 20f, mw = pw - 40f, cy = 16f;
+        var leftLine = new VisualElement();
+        leftLine.AddToClassList("dq-book-line");
+        DungeonUIToolkitRoot.SetBg(leftLine, PixelUITheme.LineTex);
+        leftPage.Add(leftLine);
 
-        // Título
-        if (iconBook != null && Event.current.type == EventType.Repaint)
-        {
-            GUI.color = ColGold;
-            GUI.DrawTexture(new Rect(mx, cy + 4f, 20f, 20f), iconBook);
-            GUI.color = Color.white;
-        }
-        GUI.Label(new Rect(mx + 28f, cy, mw - 60f, 28f), "CRÓNICAS Y GUÍA", titleStyle);
-        if (DrawCloseBtn(new Rect(mx + mw - 26f, cy + 2f, 26f, 24f)))
-        {
-            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
-            Close();
-        }
-        cy += 34f;
+        AddStep(leftPage, "1", new Color(0.16f, 0.52f, 0.28f, 1f),
+            "Pinta el camino (Teclas 1–5)",
+            "El mago no conoce la ruta. Arrastra Atracción (Q+) para guiarlo, Repulsión (Q-) cerca de la lava y coloca Barricadas si hace falta.");
+        AddStep(leftPage, "2", new Color(0.45f, 0.20f, 0.62f, 1f),
+            "Runas y barreras láser",
+            "Si el cofre está sellado por energía cian, guía primero al mago hasta la runa morada para desactivarla.");
+        AddStep(leftPage, "3", new Color(0.68f, 0.44f, 0.08f, 1f),
+            "Lanza e inspecciona la IA",
+            "Pulsa [ESPACIO] para que avance. Usa [V] Visión, [P] Política Q, [R] Reiniciar, [N] Música y [M] Silencio.");
 
-        // Pestañas
-        float tabW = (mw - 8f) * 0.5f;
-        if (DrawTab(new Rect(mx, cy, tabW, 30f), "TUTORIAL RÁPIDO", activeTab == 0))
-        {
-            activeTab = 0;
-            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
-        }
-        if (DrawTab(new Rect(mx + tabW + 8f, cy, tabW, 30f), "HISTORIA (LORE)", activeTab == 1))
-        {
-            activeTab = 1;
-            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
-        }
-        cy += 42f;
+        // Lomo central
+        var spine = new VisualElement();
+        spine.AddToClassList("dq-book-spine");
+        cover.Add(spine);
 
-        if (activeTab == 0)
-            DrawTutorialTab(mx, cy, mw);
-        else
-            DrawLoreTab(mx, cy, mw);
+        // Página derecha (Lore)
+        var rightPage = new VisualElement();
+        rightPage.AddToClassList("dq-book-page");
+        DungeonUIToolkitRoot.SetBg(rightPage, PixelUITheme.BookRightTex);
+        cover.Add(rightPage);
 
-        // Botón cerrar / entender
-        Rect okRect = new Rect(mx, ph - 54f, mw, 36f);
-        bool okHover = okRect.Contains(Event.current.mousePosition);
-        if (Event.current.type == EventType.Repaint)
-        {
-            DrawRect(okRect, okHover ? new Color(1f, 0.85f, 0.45f, 1f) : ColGold);
-            DrawOutline(okRect, new Color(0.45f, 0.32f, 0.06f, 1f), 1f);
-            if (iconPlay != null)
-            {
-                GUI.color = ColDarkInk;
-                GUI.DrawTexture(new Rect(okRect.x + 18f, okRect.y + 9f, 18f, 18f), iconPlay);
-                GUI.color = Color.white;
-            }
-        }
-        GUI.Label(okRect, "¡ENTENDIDO!", btnStyle);
-        if (GUI.Button(okRect, GUIContent.none, invisibleBtn))
+        var rightTitle = new Label("CRÓNICAS DE ÓNIX");
+        rightTitle.AddToClassList("dq-book-title");
+        rightPage.Add(rightTitle);
+
+        var rightLine = new VisualElement();
+        rightLine.AddToClassList("dq-book-line");
+        DungeonUIToolkitRoot.SetBg(rightLine, PixelUITheme.LineTex);
+        rightPage.Add(rightLine);
+
+        AddLoreSection(rightPage, "I. Las 15 Criptas Selladas",
+            "Hace siglos, la Academia de Ónix encerró las Reliquias de Oro en quince cámaras de piedra, basalto y cristal protegidas por ríos de magma y sellos láser.");
+        AddLoreSection(rightPage, "II. El Aprendiz con Memoria",
+            "Como Guardián Arcano, entrenas a un joven mago dotado de memoria mágica (Q-Learning). No puede adivinar el laberinto: aprende de cada paso, cada peligro y cada hechizo tuyo.");
+        AddLoreSection(rightPage, "III. Tu Misión",
+            "Guíalo desde la Academia hasta el Abismo del Maestro con el menor esfuerzo posible y reúne las 45 estrellas.");
+
+        var decorStars = new VisualElement();
+        decorStars.style.alignSelf = Align.Center;
+        decorStars.style.marginTop = 18;
+        var stArr = DungeonUIToolkitRoot.CreateStarRow(decorStars, "dq-star-md");
+        DungeonUIToolkitRoot.UpdateStarRow(stArr, 3);
+        rightPage.Add(decorStars);
+
+        // Botón cerrar (X) en la esquina superior derecha del libro
+        var closeX = new Button(() =>
         {
             if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
             Close();
-        }
+        });
+        closeX.AddToClassList("dq-btn");
+        closeX.AddToClassList("dq-book-close-x");
+        DungeonUIToolkitRoot.SetBg(closeX, PixelUITheme.ButtonDarkTex);
+        closeX.Add(DungeonUIToolkitRoot.MakeIcon(PixelUITheme.IconCrossTex, "dq-spell-icon"));
+        DungeonUIToolkitRoot.AttachHoverSfx(closeX);
+        cover.Add(closeX);
 
-        GUI.EndGroup();
-    }
-
-    private void DrawTutorialTab(float mx, float cy, float mw)
-    {
-        cy = DrawStepCard(mx, cy, mw, "1", ColAttract, iconAttract, "Pinta el camino con hechizos",
-            "El mago no conoce la ruta. Usa Atracción (Q+) para guiarlo hacia el camino seguro, Repulsión (Q-) cerca de la lava y Barricadas para cerrar desvíos.");
-        cy = DrawStepCard(mx, cy, mw, "2", ColArcane, iconWall, "Desactiva los láseres con la runa",
-            "Si el cofre está sellado por energía cian, guía primero al mago hasta la runa morada. Al pisarla se abrirá la cámara del tesoro.");
-        cy = DrawStepCard(mx, cy, mw, "3", ColGold, iconEye, "Lanza al mago e inspecciona la IA",
-            "Pulsa [ESPACIO] para que avance. Puedes activar Visión o Política Q para ver en vivo qué aprendió la tabla de Q-Learning.");
-    }
-
-    private void DrawLoreTab(float mx, float cy, float mw)
-    {
-        Rect box = new Rect(mx, cy, mw, 260f);
-        DrawRect(box, ColCard);
-        DrawOutline(box, ColBorderDim, 1f);
-
-        float lx = mx + 14f, lw = mw - 28f, ly = cy + 14f;
-
-        GUI.Label(new Rect(lx, ly, lw, 20f), "LAS CRIPTAS DE ÓNIX", headingStyle);
-        ly += 24f;
-        GUI.Label(new Rect(lx, ly, lw, 88f),
-            "Hace siglos, la Academia de Ónix selló 15 cámaras subterráneas llenas de magma, muros encantados y puertas de energía arcana para resguardar las Reliquias de Oro.",
-            bodyStyle);
-        ly += 66f;
-
-        GUI.Label(new Rect(lx, ly, lw, 20f), "EL MAGO APRENDIZ (IA)", headingStyle);
-        ly += 24f;
-        GUI.Label(new Rect(lx, ly, lw, 88f),
-            "Tú encarnas al Guardián Arcano. Tu misión es entrenar a un joven aprendiz dotado de memoria mágica (Q-Learning). No puede cruzar solo: recuerda cada paso, cada castigo y cada hechizo que trazas en el suelo.",
-            bodyStyle);
-        ly += 76f;
-
-        GUI.Label(new Rect(lx, ly, lw, 20f), "EL OBJETIVO", headingStyle);
-        ly += 24f;
-        GUI.Label(new Rect(lx, ly, lw, 56f),
-            "Guíalo desde la Academia hasta el Abismo del Maestro, superando los 15 sellos y recuperando cada tesoro perdido.",
-            bodyStyle);
-    }
-
-    private float DrawStepCard(float mx, float cy, float mw, string num, Color accent, Texture2D icon, string heading, string text)
-    {
-        float h = 82f;
-        Rect r = new Rect(mx, cy, mw, h);
-        DrawRect(r, ColCard);
-        DrawOutline(r, ColBorderDim, 1f);
-        DrawRect(new Rect(r.x, r.y, 3f, r.height), accent);
-
-        Rect badge = new Rect(mx + 12f, cy + 12f, 24f, 24f);
-        DrawRect(badge, accent);
-        GUI.Label(badge, num, stepNumStyle);
-
-        if (icon != null && Event.current.type == EventType.Repaint)
+        // Botón inferior dorado
+        var okBtn = new Button(() =>
         {
-            GUI.color = accent;
-            GUI.DrawTexture(new Rect(mx + mw - 28f, cy + 12f, 16f, 16f), icon);
-            GUI.color = Color.white;
-        }
-
-        GUIStyle hs = new GUIStyle(headingStyle);
-        hs.normal.textColor = accent;
-        GUI.Label(new Rect(mx + 44f, cy + 10f, mw - 78f, 20f), heading, hs);
-        GUI.Label(new Rect(mx + 44f, cy + 32f, mw - 56f, 44f), text, bodyStyle);
-
-        return cy + h + 10f;
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+            Close();
+        });
+        okBtn.AddToClassList("dq-btn");
+        okBtn.AddToClassList("dq-btn-gold");
+        okBtn.AddToClassList("dq-book-ok-btn");
+        DungeonUIToolkitRoot.SetBg(okBtn, PixelUITheme.ButtonGoldTex);
+        var okLbl = new Label("¡ENTENDIDO!");
+        okLbl.AddToClassList("dq-btn-gold-label");
+        okBtn.Add(okLbl);
+        DungeonUIToolkitRoot.AttachHoverSfx(okBtn);
+        wrapEl.Add(okBtn);
     }
 
-    private bool DrawTab(Rect r, string label, bool active)
+    private void Update()
     {
-        bool hover = r.Contains(Event.current.mousePosition);
-        if (Event.current.type == EventType.Repaint)
-        {
-            DrawRect(r, active ? ColCardHover : ColCard);
-            DrawOutline(r, active ? ColGold : ColBorderDim, 1f);
-            if (active) DrawRect(new Rect(r.x, r.y + r.height - 2f, r.width, 2f), ColGold);
-        }
-        GUIStyle s = new GUIStyle(tabStyle);
-        s.normal.textColor = active ? ColGold : ColTextMuted;
-        GUI.Label(r, label, s);
-        return GUI.Button(r, GUIContent.none, invisibleBtn);
+        if (!built) BuildBook();
+        DungeonUIToolkitRoot.SetOverlayVisible(bookLayer, wrapEl, IsOpen);
     }
 
-    private bool DrawCloseBtn(Rect r)
+    private void AddStep(VisualElement page, string num, Color badgeCol, string heading, string body)
     {
-        bool hover = r.Contains(Event.current.mousePosition);
-        if (Event.current.type == EventType.Repaint)
-        {
-            DrawRect(r, hover ? ColCardHover : ColCard);
-            DrawOutline(r, hover ? ColGold : ColBorderDim, 1f);
-        }
-        GUIStyle s = new GUIStyle(tabStyle);
-        s.normal.textColor = hover ? ColGold : ColText;
-        GUI.Label(r, "X", s);
-        return GUI.Button(r, GUIContent.none, invisibleBtn);
+        var row = new VisualElement();
+        row.AddToClassList("dq-book-step");
+
+        var badge = new VisualElement();
+        badge.AddToClassList("dq-step-badge");
+        badge.style.backgroundColor = badgeCol;
+        var numLbl = new Label(num);
+        numLbl.AddToClassList("dq-step-num");
+        badge.Add(numLbl);
+        row.Add(badge);
+
+        var col = new VisualElement();
+        col.style.flexGrow = 1;
+        col.style.flexShrink = 1;
+
+        var h = new Label(heading);
+        h.AddToClassList("dq-book-heading");
+        h.style.color = badgeCol;
+        col.Add(h);
+
+        var b = new Label(body);
+        b.AddToClassList("dq-book-body");
+        b.style.marginBottom = 0;
+        col.Add(b);
+
+        row.Add(col);
+        page.Add(row);
     }
 
-    private Texture2D LoadIcon(string name)
+    private void AddLoreSection(VisualElement page, string heading, string body)
     {
-        Texture2D tex = Resources.Load<Texture2D>("utiliza/icons/Icons_Essential/v1.2/Icons/" + name);
-        if (tex != null) tex.filterMode = FilterMode.Point;
-        return tex;
-    }
+        var h = new Label(heading);
+        h.AddToClassList("dq-book-heading");
+        page.Add(h);
 
-    private void DrawRect(Rect r, Color c)
-    {
-        Color prev = GUI.color;
-        GUI.color = c;
-        GUI.DrawTexture(r, Texture2D.whiteTexture);
-        GUI.color = prev;
-    }
-
-    private void DrawOutline(Rect r, Color c, float t)
-    {
-        DrawRect(new Rect(r.x, r.y, r.width, t), c);
-        DrawRect(new Rect(r.x, r.y + r.height - t, r.width, t), c);
-        DrawRect(new Rect(r.x, r.y, t, r.height), c);
-        DrawRect(new Rect(r.x + r.width - t, r.y, t, r.height), c);
+        var b = new Label(body);
+        b.AddToClassList("dq-book-body");
+        page.Add(b);
     }
 }

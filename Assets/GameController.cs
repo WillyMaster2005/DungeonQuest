@@ -50,15 +50,44 @@ public class GameController : MonoBehaviour
 
     [Header("Puntuación y Estrellas")]
     [HideInInspector] public int spellsUsedThisLevel = 0;
+    [HideInInspector] public int hintsUsedThisLevel = 0;
     [HideInInspector] public float levelElapsedTime = 0f;
     [HideInInspector] public int lastStepsUsed = 0;
     [HideInInspector] public int lastStarsEarned = 0;
     [HideInInspector] public int lastScore = 0;
     [HideInInspector] public int lastOptimalPar = 0;
     [HideInInspector] public bool lastWasNewRecord = false;
+    [HideInInspector] public float speedMultiplier = 1f;
+    [HideInInspector] public bool victoryCountdownPaused = false;
+
+    public const float VictoryAutoAdvanceDuration = 4.5f;
+    public float VictoryCountdownRemaining => Mathf.Max(0f, victoryAutoAdvanceTimer);
+    public float VictoryCountdownRatio => victoryAutoAdvanceTimer > 0f ? Mathf.Clamp01(victoryAutoAdvanceTimer / VictoryAutoAdvanceDuration) : 0f;
+    public bool CanUndo => undoStack.Count > 0;
+    public int UndoCount => undoStack.Count;
+
+    private struct CellUndoEntry
+    {
+        public int x, y;
+        public float prevIncentive;
+        public bool prevWalkable;
+    }
+
+    private class SpellUndoSnapshot
+    {
+        public readonly Dictionary<Vector2Int, CellUndoEntry> cells = new Dictionary<Vector2Int, CellUndoEntry>();
+        public bool targetMoved;
+        public Vector3 prevTargetPos;
+        public int prevSpellsUsed;
+    }
+
+    private readonly Stack<SpellUndoSnapshot> undoStack = new Stack<SpellUndoSnapshot>();
+    private SpellUndoSnapshot activeStroke = null;
+    private const int MaxUndoSteps = 30;
     
     private Vector2Int pressurePlateCoords = new Vector2Int(-1, -1);
     private List<Vector2Int> laserCoords = new List<Vector2Int>();
+    private float victoryAutoAdvanceTimer = -1f;
 
     private static GameController instance;
     public static GameController Instance => instance;
@@ -140,6 +169,10 @@ public class GameController : MonoBehaviour
                 qlAgent.levelDefinition = lvlDef;
             }
             Debug.Log($"<color=cyan>[Nivel {currentLevelIndex}] Cargando: {lvlDef.displayName}</color>");
+            if (SoundManager.Instance != null)
+            {
+                SoundManager.Instance.SetBiomeMusic(lvlDef.id);
+            }
             if (unit != null && JuiceManager.Instance != null)
             {
                 JuiceManager.Instance.ShowSpeechBubble(unit.transform, $"{lvlDef.displayName}", 3.0f);
@@ -148,11 +181,15 @@ public class GameController : MonoBehaviour
         // Ocultar la ruta y flechas por defecto al iniciar cada nivel
         GridVisualizer.arcaneVisionActive = false;
         GridVisualizer.policyArrowsActive = false;
+        GridVisualizer.ClearHintPath();
+        ClearUndoHistory();
+        DungeonUIToolkitRoot.PlayLevelFade();
         DungeonLevelBuilder.Instance.BuildProceduralLevel(currentLevelIndex);
     }
 
     public void LoadNextLevel()
     {
+        victoryAutoAdvanceTimer = -1f;
         CancelInvoke(nameof(LoadNextLevel));
         if (levelDefinitions == null || levelDefinitions.Length == 0) return;
 
@@ -168,6 +205,7 @@ public class GameController : MonoBehaviour
 
     public void LoadPreviousLevel()
     {
+        victoryAutoAdvanceTimer = -1f;
         CancelInvoke(nameof(LoadNextLevel));
         if (levelDefinitions == null || levelDefinitions.Length == 0) return;
 
@@ -200,10 +238,23 @@ public class GameController : MonoBehaviour
 
     private void Update()
     {
+        HandleKeyboardShortcuts();
         HandleMouseInput();
 
+        // Auto-avance tras victoria que se pausa si hay algún overlay/menú abierto o si el jugador lo pausó
+        if (victoryAchieved && victoryAutoAdvanceTimer > 0f && !victoryCountdownPaused &&
+            !MainMenuController.IsMenuOpen && !TutorialLoreOverlay.IsOpen && !ScoresOverlay.IsOpen)
+        {
+            victoryAutoAdvanceTimer -= Time.deltaTime;
+            if (victoryAutoAdvanceTimer <= 0f)
+            {
+                victoryAutoAdvanceTimer = -1f;
+                LoadNextLevel();
+            }
+        }
+
         // Cronómetro del intento actual
-        if (!MainMenuController.IsMenuOpen && !TutorialLoreOverlay.IsOpen &&
+        if (!MainMenuController.IsMenuOpen && !TutorialLoreOverlay.IsOpen && !ScoresOverlay.IsOpen &&
             unit != null && !unit.waitingForStart && !victoryAchieved && currentBattery > 0)
         {
             levelElapsedTime += Time.deltaTime;
@@ -300,8 +351,216 @@ public class GameController : MonoBehaviour
         Debug.Log("[GameController] ¡Trampa desactivada! — Láseres desactivados físicamente");
     }
 
+    private void HandleKeyboardShortcuts()
+    {
+        var kb = Keyboard.current;
+        if (kb == null) return;
+
+        // Esc siempre cierra overlays abiertos
+        if (kb.escapeKey.wasPressedThisFrame)
+        {
+            if (ScoresOverlay.IsOpen)
+            {
+                ScoresOverlay.Close();
+                if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+                return;
+            }
+            if (TutorialLoreOverlay.IsOpen)
+            {
+                TutorialLoreOverlay.Close();
+                if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+                return;
+            }
+        }
+
+        if (MainMenuController.IsMenuOpen || TutorialLoreOverlay.IsOpen || ScoresOverlay.IsOpen)
+            return;
+
+        if (kb.digit1Key.wasPressedThisFrame) SelectToolShortcut(PlayerTool.GreenPaint);
+        else if (kb.digit2Key.wasPressedThisFrame) SelectToolShortcut(PlayerTool.RedPaint);
+        else if (kb.digit3Key.wasPressedThisFrame) SelectToolShortcut(PlayerTool.Obstacle);
+        else if (kb.digit4Key.wasPressedThisFrame) SelectToolShortcut(PlayerTool.MoveTarget);
+        else if (kb.digit5Key.wasPressedThisFrame) SelectToolShortcut(PlayerTool.Clear);
+        else if (kb.rKey.wasPressedThisFrame)
+        {
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+            ResetGame();
+        }
+        else if (kb.vKey.wasPressedThisFrame)
+        {
+            GridVisualizer.ToggleArcaneVision();
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.SpellCast);
+        }
+        else if (kb.pKey.wasPressedThisFrame)
+        {
+            GridVisualizer.TogglePolicyArrows();
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+        }
+        else if (kb.mKey.wasPressedThisFrame)
+        {
+            SoundManager.ToggleMute();
+        }
+        else if (kb.nKey.wasPressedThisFrame)
+        {
+            if (SoundManager.Instance != null) SoundManager.Instance.NextTrack();
+        }
+        else if (kb.zKey.wasPressedThisFrame)
+        {
+            UndoLastSpell();
+        }
+        else if (kb.fKey.wasPressedThisFrame)
+        {
+            ToggleSpeedMultiplier();
+        }
+        else if (kb.hKey.wasPressedThisFrame)
+        {
+            TriggerHint();
+        }
+    }
+
+    public void ToggleVictoryCountdownPause()
+    {
+        if (!victoryAchieved || victoryAutoAdvanceTimer <= 0f) return;
+        victoryCountdownPaused = !victoryCountdownPaused;
+        if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+        DungeonUIToolkitRoot.ShowToast(victoryCountdownPaused ? "Auto-avance en pausa" : "Auto-avance reanudado", 1.8f);
+    }
+
+    public void ToggleSpeedMultiplier()
+    {
+        speedMultiplier = speedMultiplier > 1.5f ? 1f : 2f;
+        if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+        DungeonUIToolkitRoot.ShowToast(speedMultiplier > 1.5f ? "Velocidad: 2x" : "Velocidad: 1x", 1.6f);
+    }
+
+    public void TriggerHint()
+    {
+        if (grid == null || unit == null || target == null || victoryAchieved) return;
+        Node start = grid.NodeFromWorldPoint(unit.transform.position);
+        Node goal = grid.NodeFromWorldPoint(target.position);
+        if (start == null || goal == null) return;
+
+        Node objective = goal;
+        bool allowLasers = !laserActive;
+        if (laserActive && pressurePlateCoords.x >= 0)
+        {
+            Node rune = grid.GetNode(pressurePlateCoords.x, pressurePlateCoords.y);
+            if (rune != null && start != rune)
+            {
+                objective = rune;
+                allowLasers = false;
+            }
+        }
+
+        List<Vector3> path = FindBFSWorldPath(start, objective, allowLasers, 4);
+        if (path != null && path.Count >= 2)
+        {
+            hintsUsedThisLevel++;
+            GridVisualizer.ShowHintPath(path, 2.6f);
+            if (JuiceManager.Instance != null)
+                JuiceManager.Instance.SpawnSparks(unit.transform.position, new Color(0.78f, 0.48f, 1f));
+            if (SoundManager.Instance != null)
+                SoundManager.Instance.Play(SoundManager.SoundType.SpellCast);
+            DungeonUIToolkitRoot.ShowToast("Pista arcana revelada (-100 pts)", 2.2f);
+        }
+        else
+        {
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.Blocked);
+            DungeonUIToolkitRoot.ShowToast("Sin ruta libre desde aquí", 1.8f);
+        }
+    }
+
+    private void ClearUndoHistory()
+    {
+        undoStack.Clear();
+        activeStroke = null;
+    }
+
+    private void RecordCellForUndo(Node node)
+    {
+        if (activeStroke == null || node == null) return;
+        var key = new Vector2Int(node.gridX, node.gridY);
+        if (!activeStroke.cells.ContainsKey(key))
+        {
+            activeStroke.cells[key] = new CellUndoEntry
+            {
+                x = node.gridX,
+                y = node.gridY,
+                prevIncentive = node.playerRewardIncentive,
+                prevWalkable = node.walkable
+            };
+        }
+    }
+
+    private void FinalizeUndoStroke()
+    {
+        if (activeStroke == null) return;
+        if (activeStroke.cells.Count > 0 || activeStroke.targetMoved)
+        {
+            if (undoStack.Count >= MaxUndoSteps)
+            {
+                var arr = undoStack.ToArray();
+                undoStack.Clear();
+                for (int i = Mathf.Min(arr.Length - 2, MaxUndoSteps - 2); i >= 0; i--)
+                    undoStack.Push(arr[i]);
+            }
+            undoStack.Push(activeStroke);
+        }
+        activeStroke = null;
+    }
+
+    public void UndoLastSpell()
+    {
+        if (undoStack.Count == 0 || grid == null)
+        {
+            if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.Blocked);
+            return;
+        }
+
+        SpellUndoSnapshot snap = undoStack.Pop();
+        foreach (var entry in snap.cells.Values)
+        {
+            Node n = grid.GetNode(entry.x, entry.y);
+            if (n == null) continue;
+            n.playerRewardIncentive = entry.prevIncentive;
+            if (!n.isLaser && !n.isPressurePlate && n.walkable != entry.prevWalkable)
+            {
+                n.walkable = entry.prevWalkable;
+                if (DungeonLevelBuilder.Instance != null)
+                {
+                    if (!n.walkable) DungeonLevelBuilder.Instance.SpawnPlayerWallAt(n.gridX, n.gridY);
+                    else DungeonLevelBuilder.Instance.RemovePlayerWallAt(n.gridX, n.gridY);
+                }
+            }
+            if (JuiceManager.Instance != null)
+                JuiceManager.Instance.SpawnSparks(n.worldPosition, new Color(0.82f, 0.72f, 1f, 0.8f));
+        }
+
+        if (snap.targetMoved && target != null)
+            target.position = snap.prevTargetPos;
+
+        spellsUsedThisLevel = Mathf.Max(0, snap.prevSpellsUsed);
+
+        if (qlAgent != null && target != null)
+        {
+            Node targetNode = grid.NodeFromWorldPoint(target.position);
+            qlAgent.PropagatePlayerGuidance(targetNode);
+        }
+
+        if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.SpellClear);
+        DungeonUIToolkitRoot.ShowToast("Último hechizo deshecho", 1.5f);
+    }
+
+    private void SelectToolShortcut(PlayerTool tool)
+    {
+        if (activeTool == tool) return;
+        activeTool = tool;
+        if (SoundManager.Instance != null) SoundManager.Instance.Play(SoundManager.SoundType.MenuClick);
+    }
+
     public void NextLevel()
     {
+        victoryAutoAdvanceTimer = -1f;
         CancelInvoke(nameof(LoadNextLevel));
 
         if (!string.IsNullOrEmpty(nextSceneName))
@@ -321,11 +580,14 @@ public class GameController : MonoBehaviour
 
     public void ResetGame()
     {
+        victoryAutoAdvanceTimer = -1f;
+        victoryCountdownPaused = false;
         CancelInvoke(nameof(LoadNextLevel));
         currentBattery = maxBattery;
         laserActive = true;
         victoryAchieved = false;
         spellsUsedThisLevel = 0;
+        hintsUsedThisLevel = 0;
         levelElapsedTime = 0f;
         lastStepsUsed = 0;
         lastStarsEarned = 0;
@@ -333,6 +595,8 @@ public class GameController : MonoBehaviour
         lastWasNewRecord = false;
         laserCoords = new List<Vector2Int>();
         pressurePlateCoords = new Vector2Int(-1, -1);
+        ClearUndoHistory();
+        GridVisualizer.ClearHintPath();
 
         // 1. Limpiar celdas anteriores (sólo valores lógicos, respetando la estructura física)
         if (grid != null)
@@ -439,6 +703,10 @@ public class GameController : MonoBehaviour
 
         bool isHeld    = Mouse.current.leftButton.isPressed;
         bool isClicked = Mouse.current.leftButton.wasPressedThisFrame;
+        bool wasReleased = Mouse.current.leftButton.wasReleasedThisFrame;
+
+        if (wasReleased)
+            FinalizeUndoStroke();
 
         // Obstacle y MoveTarget son acciones de un solo clic (toggle/teleport)
         // Las demás herramientas se pueden aplicar arrastrando
@@ -448,12 +716,22 @@ public class GameController : MonoBehaviour
 
         if (!fireInput) return;
 
+        if (isClicked || activeStroke == null)
+        {
+            activeStroke = new SpellUndoSnapshot
+            {
+                prevSpellsUsed = spellsUsedThisLevel
+            };
+        }
+
         Vector2 mousePos = Mouse.current.position.ReadValue();
         
         float guiMouseX = mousePos.x;
         float guiMouseY = Screen.height - mousePos.y;
 
-        // Evitar clics sobre el panel izquierdo del menú (ajustado al tamaño real del panel)
+        // Evitar clics sobre la UI Toolkit (funciona a cualquier resolución)
+        if (DungeonUIToolkitRoot.IsScreenPointOverUI(mousePos))
+            return;
         if (guiMouseX >= 10 && guiMouseX <= 268 && guiMouseY >= 10 && guiMouseY <= Screen.height - 10)
             return;
 
@@ -499,12 +777,14 @@ public class GameController : MonoBehaviour
                 // Borrar incentivo de pintura
                 if (node.playerRewardIncentive != 0f)
                 {
+                    RecordCellForUndo(node);
                     node.playerRewardIncentive = 0f;
                     changed = true;
                 }
                 // También quitar muros colocados por el jugador
                 if (!node.walkable && !node.isLaser && !node.isPressurePlate)
                 {
+                    RecordCellForUndo(node);
                     node.walkable = true;
                     if (DungeonLevelBuilder.Instance != null)
                         DungeonLevelBuilder.Instance.RemovePlayerWallAt(node.gridX, node.gridY);
@@ -520,6 +800,7 @@ public class GameController : MonoBehaviour
                 Node targetNode = grid.NodeFromWorldPoint(target.position);
                 if (node != unitNode && node != targetNode)
                 {
+                    RecordCellForUndo(node);
                     node.walkable = !node.walkable;
                     changed = true;
                     
@@ -549,6 +830,11 @@ public class GameController : MonoBehaviour
                     Node uNode = grid.NodeFromWorldPoint(unit.transform.position);
                     if (node != uNode)
                     {
+                        if (activeStroke != null && !activeStroke.targetMoved)
+                        {
+                            activeStroke.targetMoved = true;
+                            activeStroke.prevTargetPos = target.position;
+                        }
                         target.position = node.worldPosition;
                         if (qlAgent.UseAStarInitialization)
                         {
@@ -589,16 +875,21 @@ public class GameController : MonoBehaviour
                 qlAgent.PropagatePlayerGuidance(targetNode);
             }
 
-            // Reiniciar episodio solo si el mago ya está en movimiento
+            // Reiniciar episodio desde el inicio solo si el mago ya está en movimiento,
+            // restaurando la energía para que un reto largo no quede truncado al corregir hechizos.
             if (unit != null && unit.aiMode == Unit.AiMode.QLearning && !unit.waitingForStart && !victoryAchieved)
             {
-                if (currentBattery <= 0) currentBattery = maxBattery;
+                currentBattery = maxBattery;
                 StopAllCoroutines();
                 unit.StopAllCoroutines();
                 Vector3 startPos = unit.startPosition != null ? unit.startPosition.position : unit.transform.position;
                 unit.transform.position = startPos;
                 unit.StartCoroutine("QLearningRoutine");
             }
+        }
+        if (changed && (activeTool == PlayerTool.Obstacle || activeTool == PlayerTool.MoveTarget))
+        {
+            FinalizeUndoStroke();
         }
     }
 
@@ -638,6 +929,7 @@ public class GameController : MonoBehaviour
                         continue; // Ya tiene un incentivo más fuerte
                 }
 
+                RecordCellForUndo(target);
                 target.playerRewardIncentive = finalIncentive;
 
                 // Chispas visuales (solo en el centro y algunas celdas alrededor)
@@ -668,6 +960,8 @@ public class GameController : MonoBehaviour
     public void DecaySpellIncentives()
     {
         if (grid == null || spellDecayPerStep <= 0f) return;
+        // Decaimiento suave para que los senderos largos (ej. Serpiente de Magma) no desaparezcan a mitad de ruta
+        float effectiveDecay = Mathf.Min(spellDecayPerStep, 0.5f);
 
         for (int x = 0; x < grid.GridSizeX; x++)
         {
@@ -677,7 +971,7 @@ public class GameController : MonoBehaviour
                 if (node == null || node.playerRewardIncentive == 0f) continue;
 
                 float absVal = Mathf.Abs(node.playerRewardIncentive);
-                absVal = Mathf.Max(0, absVal - spellDecayPerStep);
+                absVal = Mathf.Max(0, absVal - effectiveDecay);
                 node.playerRewardIncentive = Mathf.Sign(node.playerRewardIncentive) * absVal;
             }
         }
@@ -700,6 +994,16 @@ public class GameController : MonoBehaviour
                 if (wizardAnim != null) wizardAnim.SetDirection(Vector2.down, false);
             }
             Debug.Log("<color=orange>[Reintento] El agente agotó los pasos. Reiniciando...</color>");
+
+            // Feedback visual: destello blanco y pequeña sacudida al quedarse sin energía
+            ShaderController sh = FindFirstObjectByType<ShaderController>();
+            if (sh != null) sh.FlashWizard(0.35f);
+            if (JuiceManager.Instance != null)
+            {
+                JuiceManager.Instance.ShakeCamera(0.22f, 0.08f);
+                if (unit != null)
+                    JuiceManager.Instance.ShowSpeechBubble(unit.transform, "¡Sin energía!", 1.2f);
+            }
 
             // Reinicio silencioso: vuelve al inicio y espera Espacio
             if (unit != null && unit.aiMode == Unit.AiMode.QLearning)
@@ -735,7 +1039,8 @@ public class GameController : MonoBehaviour
         int efficiencyBonus = Mathf.Max(0, 600 - extraSteps * 30);
         int spellBonus = Mathf.Max(0, 300 - spellsUsedThisLevel * 20);
         int timeBonus = Mathf.Max(0, 150 - Mathf.RoundToInt(levelElapsedTime * 4f));
-        lastScore = 800 + efficiencyBonus + spellBonus + timeBonus;
+        int hintPenalty = hintsUsedThisLevel * 100;
+        lastScore = Mathf.Max(100, 800 + efficiencyBonus + spellBonus + timeBonus - hintPenalty);
 
         if (lastScore >= 1450) lastStarsEarned = 3;
         else if (lastScore >= 1100) lastStarsEarned = 2;
@@ -743,12 +1048,21 @@ public class GameController : MonoBehaviour
 
         lastWasNewRecord = SaveLevelRecordIfBest(currentLevelIndex, lastStarsEarned, lastScore);
 
-        // Abrir el cofre con su animación
+        // Abrir el cofre con su animación + ráfaga dorada
         if (target != null)
         {
             SpriteAnimator chestAnim = target.GetComponent<SpriteAnimator>();
             if (chestAnim == null) chestAnim = target.GetComponentInChildren<SpriteAnimator>();
             if (chestAnim != null) chestAnim.Play();
+
+            if (JuiceManager.Instance != null)
+            {
+                Vector3 tp = target.position;
+                JuiceManager.Instance.SpawnSparks(tp, new Color(1.0f, 0.85f, 0.20f));
+                JuiceManager.Instance.SpawnSparks(tp + new Vector3(0.25f, 0.20f, 0f), Color.white);
+                JuiceManager.Instance.SpawnSparks(tp + new Vector3(-0.25f, 0.18f, 0f), new Color(1.0f, 0.65f, 0.10f));
+                JuiceManager.Instance.ShakeCamera(0.28f, 0.10f);
+            }
         }
         
         if (JuiceManager.Instance != null && unit != null)
@@ -756,10 +1070,11 @@ public class GameController : MonoBehaviour
             JuiceManager.Instance.ShowSpeechBubble(unit.transform, "¡Tengo el tesoro!", 2.0f);
         }
         
-        // Dar tiempo para admirar las estrellas y el récord antes de avanzar
+        // Dar tiempo para admirar las estrellas y el récord (se pausa si abres Scores/Guía o pulsas Pausar)
         Debug.Log($"<color=green>[Victoria]</color> {lastStarsEarned}★ | Score: {lastScore} | Pasos: {lastStepsUsed} (par {lastOptimalPar}) | Hechizos: {spellsUsedThisLevel}");
         CancelInvoke(nameof(LoadNextLevel));
-        Invoke(nameof(LoadNextLevel), 4.5f);
+        victoryCountdownPaused = false;
+        victoryAutoAdvanceTimer = VictoryAutoAdvanceDuration;
     }
 
     private string GetLevelKey(int index)
@@ -778,6 +1093,15 @@ public class GameController : MonoBehaviour
         int sum = 0;
         for (int i = 0; i < count; i++) sum += GetBestStars(i);
         return sum;
+    }
+
+    public int GetCompletedLevelCount()
+    {
+        int count = (levelDefinitions != null && levelDefinitions.Length > 0) ? levelDefinitions.Length : 1;
+        int done = 0;
+        for (int i = 0; i < count; i++)
+            if (GetBestStars(i) > 0) done++;
+        return done;
     }
 
     private bool SaveLevelRecordIfBest(int levelIndex, int stars, int score)
@@ -812,6 +1136,47 @@ public class GameController : MonoBehaviour
         }
         int direct = BFSDistance(start, goal, true);
         return direct > 0 ? direct : 0;
+    }
+
+    private List<Vector3> FindBFSWorldPath(Node start, Node goal, bool allowLasers, int maxNodes)
+    {
+        if (start == goal) return null;
+        var parent = new Dictionary<Node, Node> { [start] = null };
+        var queue = new Queue<Node>();
+        queue.Enqueue(start);
+        bool found = false;
+
+        while (queue.Count > 0)
+        {
+            Node cur = queue.Dequeue();
+            if (cur == goal) { found = true; break; }
+            for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -1; dy <= 1; dy++)
+            {
+                if (dx == 0 && dy == 0) continue;
+                Node next = grid.GetNode(cur.gridX + dx, cur.gridY + dy);
+                if (next == null || parent.ContainsKey(next)) continue;
+                bool passable = next.walkable || (allowLasers && next.isLaser);
+                if (!passable) continue;
+                if (dx != 0 && dy != 0)
+                {
+                    Node c1 = grid.GetNode(cur.gridX + dx, cur.gridY);
+                    Node c2 = grid.GetNode(cur.gridX, cur.gridY + dy);
+                    bool p1 = c1 != null && (c1.walkable || (allowLasers && c1.isLaser));
+                    bool p2 = c2 != null && (c2.walkable || (allowLasers && c2.isLaser));
+                    if (!p1 || !p2) continue;
+                }
+                parent[next] = cur;
+                queue.Enqueue(next);
+            }
+        }
+
+        if (!found) return null;
+        var full = new List<Vector3>();
+        for (Node n = goal; n != null; n = parent[n]) full.Add(n.worldPosition);
+        full.Reverse();
+        if (full.Count > maxNodes) full.RemoveRange(maxNodes, full.Count - maxNodes);
+        return full;
     }
 
     private int BFSDistance(Node start, Node goal, bool allowLasers)

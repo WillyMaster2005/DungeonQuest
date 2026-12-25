@@ -83,6 +83,17 @@ public class Unit : MonoBehaviour
                                 UnityEngine.InputSystem.Keyboard.current.spaceKey.wasPressedThisFrame;
             if (spacePressed)
             {
+                // Si está en modo guiado y no se ha lanzado ningún hechizo, avisar con burbuja
+                if (GameController.Instance != null && qlAgent != null && qlAgent.playerGuidedMode &&
+                    GameController.Instance.spellsUsedThisLevel == 0)
+                {
+                    if (JuiceManager.Instance != null)
+                        JuiceManager.Instance.ShowSpeechBubble(transform, "¡Guíame primero!", 2.0f);
+                    if (SoundManager.Instance != null)
+                        SoundManager.Instance.Play(SoundManager.SoundType.Blocked);
+                    return;
+                }
+
                 waitingForStart = false;
                 LaunchMovement();
             }
@@ -475,7 +486,8 @@ public class Unit : MonoBehaviour
 
         while (Vector3.Distance(transform.position, targetPos) > 0.05f)
         {
-            transform.position = Vector3.MoveTowards(transform.position, targetPos, speed * Time.deltaTime);
+            float mult = GameController.Instance != null ? GameController.Instance.speedMultiplier : 1f;
+            transform.position = Vector3.MoveTowards(transform.position, targetPos, speed * mult * Time.deltaTime);
             yield return null;
         }
         transform.position = targetPos;
@@ -525,7 +537,8 @@ public class Unit : MonoBehaviour
                 }
                 currentWaypoint = path[targetIndex];
             }
-            transform.position = Vector3.MoveTowards(transform.position, currentWaypoint, speed * Time.deltaTime);
+            float mult = GameController.Instance != null ? GameController.Instance.speedMultiplier : 1f;
+            transform.position = Vector3.MoveTowards(transform.position, currentWaypoint, speed * mult * Time.deltaTime);
             yield return null;
         }
     }

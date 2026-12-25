@@ -1,0 +1,883 @@
+/* Dungeon Quest — UI Toolkit (Pixel Art RPG + Transiciones Modernas) */
+
+.dq-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    font-size: 12px;
+    -unity-font-style: normal;
+    color: #F2E8D1;
+}
+
+.dq-layer-full {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 0.2s;
+    transition-timing-function: ease-out;
+}
+
+.dq-layer-full.dq-open {
+    opacity: 1;
+}
+
+.dq-hidden {
+    display: none;
+}
+
+.dq-backdrop-dark {
+    background-color: rgba(8, 5, 16, 0.72);
+}
+
+.dq-backdrop-modal {
+    background-color: rgba(6, 4, 12, 0.80);
+}
+
+/* ── Panel principal pixel art (9-slice asignado desde C#) ── */
+.dq-panel {
+    padding: 14px 14px 14px 14px;
+    -unity-slice-left: 6;
+    -unity-slice-right: 6;
+    -unity-slice-top: 6;
+    -unity-slice-bottom: 6;
+    -unity-slice-scale: 1.6px;
+}
+
+.dq-card {
+    padding: 8px 10px;
+    -unity-slice-left: 3;
+    -unity-slice-right: 3;
+    -unity-slice-top: 3;
+    -unity-slice-bottom: 3;
+    -unity-slice-scale: 1.8px;
+    transition-property: scale, -unity-background-image-tint-color;
+    transition-duration: 0.14s;
+    transition-timing-function: ease-out;
+}
+
+/* ── HUD lateral izquierdo ── */
+.dq-hud-shell {
+    position: absolute;
+    left: 12px;
+    top: 12px;
+    bottom: 12px;
+    width: 262px;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.dq-hud-top {
+    flex-direction: column;
+}
+
+.dq-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.dq-row-between {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+/* ── Banner de cinta ── */
+.dq-banner {
+    height: 38px;
+    flex-grow: 1;
+    align-items: center;
+    justify-content: center;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: #9A5AC4;
+    margin-right: 6px;
+}
+
+.dq-banner-title {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #FACC4C;
+    -unity-text-align: middle-center;
+    text-shadow: 1px 1px 0px rgba(10, 6, 18, 0.95);
+    margin-top: 2px;
+}
+
+.dq-menu-banner {
+    height: 76px;
+    margin-left: -10px;
+    margin-right: -10px;
+    margin-bottom: 6px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: #F7D469;
+}
+
+.dq-menu-title {
+    font-size: 22px;
+    -unity-font-style: bold;
+    color: #2E1C0E;
+    -unity-text-align: middle-center;
+    text-shadow: 1px 1px 0px rgba(255, 240, 173, 0.7);
+    margin-left: 10px;
+    margin-right: 10px;
+    margin-top: 4px;
+}
+
+/* ── Encabezados y divisores ornamentales ── */
+.dq-section-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: #FACC4C;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.9);
+    margin-top: 6px;
+    margin-bottom: 2px;
+    letter-spacing: 1px;
+}
+
+.dq-divider {
+    flex-direction: row;
+    align-items: center;
+    height: 6px;
+    margin-bottom: 6px;
+}
+
+.dq-divider-line {
+    flex-grow: 1;
+    height: 1px;
+    background-color: rgba(196, 148, 44, 0.45);
+}
+
+.dq-divider-gem {
+    width: 6px;
+    height: 6px;
+    background-color: #FACC4C;
+    border-width: 1px;
+    border-color: #6B4910;
+    rotate: 45deg;
+    margin-left: 6px;
+    margin-right: 6px;
+}
+
+/* ── Botones biselados pixel art con transiciones suaves ── */
+.dq-btn {
+    border-width: 0;
+    background-color: transparent;
+    padding: 0;
+    margin: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    -unity-slice-left: 4;
+    -unity-slice-right: 4;
+    -unity-slice-top: 4;
+    -unity-slice-bottom: 4;
+    -unity-slice-scale: 1.6px;
+    transition-property: scale, translate, -unity-background-image-tint-color;
+    transition-duration: 0.12s;
+    transition-timing-function: ease-out;
+}
+
+.dq-btn:hover {
+    scale: 1.025 1.025;
+    translate: 0 -1px;
+    -unity-background-image-tint-color: #DDD2F0;
+}
+
+.dq-btn:active {
+    scale: 0.97 0.97;
+    translate: 0 1px;
+}
+
+.dq-btn-gold:hover {
+    -unity-background-image-tint-color: #FFF4C8;
+}
+
+.dq-btn-square {
+    width: 24px;
+    height: 24px;
+    margin-left: 3px;
+}
+
+.dq-btn-nav {
+    width: 23px;
+    height: 24px;
+    margin-left: 3px;
+}
+
+.dq-btn-nav-label {
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    -unity-text-align: middle-center;
+}
+
+.dq-btn-gold-label {
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: #2A1909;
+    text-shadow: 0px 1px 0px rgba(255, 244, 190, 0.55);
+    -unity-text-align: middle-center;
+}
+
+.dq-btn-dark-label {
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    -unity-text-align: middle-center;
+}
+
+/* ── Slots de hechizo ── */
+.dq-spell-btn {
+    height: 29px;
+    margin-bottom: 4px;
+    padding-left: 7px;
+    padding-right: 7px;
+    justify-content: space-between;
+}
+
+.dq-spell-active {
+    -unity-background-image-tint-color: #E5D9FF;
+    border-width: 1px;
+    border-radius: 3px;
+}
+
+.dq-spell-left {
+    flex-direction: row;
+    align-items: center;
+}
+
+.dq-spell-accent {
+    position: absolute;
+    left: 2px;
+    top: 4px;
+    bottom: 4px;
+    width: 3px;
+    border-radius: 1px;
+    opacity: 0;
+    transition-property: opacity;
+    transition-duration: 0.14s;
+}
+
+.dq-spell-slot {
+    width: 23px;
+    height: 23px;
+    align-items: center;
+    justify-content: center;
+    margin-right: 8px;
+    -unity-slice-left: 4;
+    -unity-slice-right: 4;
+    -unity-slice-top: 4;
+    -unity-slice-bottom: 4;
+    -unity-slice-scale: 1.2px;
+}
+
+.dq-spell-icon {
+    width: 15px;
+    height: 15px;
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+.dq-spell-name {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+}
+
+.dq-keycap {
+    width: 21px;
+    height: 19px;
+    align-items: center;
+    justify-content: center;
+    -unity-slice-left: 2;
+    -unity-slice-right: 2;
+    -unity-slice-top: 2;
+    -unity-slice-bottom: 2;
+    -unity-slice-scale: 1.4px;
+}
+
+.dq-keycap-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    -unity-text-align: middle-center;
+    margin-bottom: 1px;
+}
+
+.dq-tip {
+    font-size: 10px;
+    color: #ABA3BD;
+    -unity-text-align: middle-center;
+    margin-top: 1px;
+    margin-bottom: 2px;
+}
+
+/* ── Barra de Energía animada ── */
+.dq-energy-wrap {
+    margin-top: 7px;
+}
+
+.dq-energy-track {
+    height: 14px;
+    padding: 2px;
+    background-color: #0D0A15;
+    border-radius: 2px;
+    overflow: hidden;
+    position: relative;
+}
+
+.dq-energy-fill {
+    height: 100%;
+    background-color: #33DC75;
+    border-radius: 1px;
+    transition-property: width, background-color;
+    transition-duration: 0.16s;
+    transition-timing-function: ease-out;
+}
+
+.dq-energy-gloss {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    top: 2px;
+    height: 3px;
+    background-color: rgba(255, 255, 255, 0.28);
+}
+
+.dq-energy-frame {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    -unity-slice-left: 3;
+    -unity-slice-right: 3;
+    -unity-slice-top: 3;
+    -unity-slice-bottom: 3;
+    -unity-slice-scale: 1.6px;
+}
+
+/* ── Toggles IA con switch pixel art ── */
+.dq-toggle-btn {
+    flex-grow: 1;
+    height: 30px;
+    padding-left: 6px;
+    padding-right: 6px;
+    justify-content: flex-start;
+}
+
+.dq-toggle-icon {
+    width: 15px;
+    height: 15px;
+    margin-right: 6px;
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+.dq-toggle-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: #ABA3BD;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+}
+
+/* ── Placas de estado y victoria ── */
+.dq-level-card {
+    margin-top: 6px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.dq-level-meta {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: #FACC4C;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.9);
+    margin-right: 6px;
+}
+
+.dq-level-name {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    margin-top: 1px;
+}
+
+.dq-telemetry-card {
+    margin-top: 6px;
+    padding: 6px 9px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.dq-actions-row {
+    margin-top: 6px;
+    flex-direction: row;
+}
+
+.dq-action-btn {
+    flex-grow: 1;
+    height: 30px;
+}
+
+.dq-status-card {
+    margin-top: 6px;
+    padding: 8px 10px;
+    align-items: center;
+    justify-content: center;
+    border-width: 1px;
+    border-radius: 3px;
+    transition-property: scale, opacity, border-color;
+    transition-duration: 0.18s;
+    transition-timing-function: ease-out;
+}
+
+.dq-status-text {
+    font-size: 11px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    white-space: normal;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+}
+
+.dq-stars-row {
+    flex-direction: row;
+    align-items: center;
+}
+
+.dq-star-sm {
+    width: 12px;
+    height: 11px;
+    margin-right: 2px;
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+.dq-star-md {
+    width: 15px;
+    height: 14px;
+    margin-right: 3px;
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+.dq-star-lg {
+    width: 22px;
+    height: 20px;
+    margin-left: 3px;
+    margin-right: 3px;
+    -unity-background-scale-mode: scale-to-fit;
+}
+
+/* ── Menú Principal ── */
+.dq-menu-card {
+    width: 446px;
+    padding: 20px 26px 18px 26px;
+    flex-direction: column;
+    opacity: 0;
+    scale: 0.93 0.93;
+    transition-property: scale, opacity;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+}
+
+.dq-menu-card.dq-open {
+    opacity: 1;
+    scale: 1 1;
+}
+
+.dq-menu-subtitle {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: #FACC4C;
+    -unity-text-align: middle-center;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    margin-bottom: 8px;
+}
+
+.dq-progress-pill {
+    align-self: center;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 5px 16px;
+    margin-bottom: 10px;
+}
+
+.dq-menu-desc-card {
+    padding: 12px 14px;
+    margin-top: 4px;
+    margin-bottom: 14px;
+}
+
+.dq-menu-desc {
+    font-size: 12px;
+    color: #F2E8D1;
+    -unity-text-align: middle-center;
+    white-space: normal;
+}
+
+.dq-menu-primary-btn {
+    height: 48px;
+    margin-bottom: 10px;
+}
+
+.dq-menu-sec-btn {
+    flex-grow: 1;
+    height: 40px;
+}
+
+.dq-menu-exit-btn {
+    height: 36px;
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+
+.dq-menu-footer {
+    font-size: 10px;
+    color: #9E96B2;
+    -unity-text-align: middle-center;
+}
+
+/* ── Grimorio Abierto (Tutorial + Lore) ── */
+.dq-book-wrap {
+    flex-direction: column;
+    align-items: center;
+    opacity: 0;
+    scale: 0.94 0.94;
+    transition-property: scale, opacity;
+    transition-duration: 0.22s;
+    transition-timing-function: ease-out;
+}
+
+.dq-book-wrap.dq-open {
+    opacity: 1;
+    scale: 1 1;
+}
+
+.dq-book-cover {
+    width: 672px;
+    height: 480px;
+    padding: 18px 24px 20px 24px;
+    flex-direction: row;
+    position: relative;
+    -unity-background-scale-mode: stretch-to-fill;
+}
+
+.dq-book-page {
+    flex-grow: 1;
+    width: 50%;
+    padding: 16px 18px 20px 18px;
+    flex-direction: column;
+    -unity-background-scale-mode: stretch-to-fill;
+}
+
+.dq-book-spine {
+    width: 4px;
+    background-color: rgba(45, 24, 10, 0.28);
+    margin-bottom: 10px;
+}
+
+.dq-book-title {
+    font-size: 16px;
+    -unity-font-style: bold;
+    color: #2E1C0E;
+    -unity-text-align: middle-center;
+    margin-bottom: 4px;
+}
+
+.dq-book-line {
+    height: 2px;
+    margin-bottom: 12px;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: rgba(140, 92, 46, 0.65);
+}
+
+.dq-book-step {
+    flex-direction: row;
+    align-items: flex-start;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom-width: 1px;
+    border-bottom-color: rgba(120, 76, 36, 0.28);
+}
+
+.dq-step-badge {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    align-items: center;
+    justify-content: center;
+    border-width: 1px;
+    border-color: #2E1C0E;
+    border-radius: 2px;
+    margin-right: 9px;
+    margin-top: 2px;
+}
+
+.dq-step-num {
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #F7EFDD;
+    -unity-text-align: middle-center;
+}
+
+.dq-book-heading {
+    font-size: 12px;
+    -unity-font-style: bold;
+    color: #6B3312;
+    margin-bottom: 3px;
+}
+
+.dq-book-body {
+    font-size: 11px;
+    color: #2E1C0E;
+    white-space: normal;
+    margin-bottom: 10px;
+}
+
+.dq-book-close-x {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    width: 26px;
+    height: 26px;
+}
+
+.dq-book-ok-btn {
+    width: 210px;
+    height: 38px;
+    margin-top: 12px;
+}
+
+/* ── Tabla de Scores ── */
+.dq-scores-card {
+    width: 540px;
+    height: 530px;
+    padding: 18px 22px 16px 22px;
+    flex-direction: column;
+    opacity: 0;
+    scale: 0.94 0.94;
+    transition-property: scale, opacity;
+    transition-duration: 0.2s;
+    transition-timing-function: ease-out;
+}
+
+.dq-scores-card.dq-open {
+    opacity: 1;
+    scale: 1 1;
+}
+
+.dq-scores-banner-row {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 10px;
+}
+
+.dq-scores-banner {
+    height: 46px;
+    flex-grow: 1;
+    margin-left: 28px;
+    margin-right: 6px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    -unity-background-scale-mode: stretch-to-fill;
+    -unity-background-image-tint-color: #F7D469;
+}
+
+.dq-scores-title {
+    font-size: 17px;
+    -unity-font-style: bold;
+    color: #2E1C0E;
+    text-shadow: 1px 1px 0px rgba(255, 240, 173, 0.7);
+    margin-left: 8px;
+    margin-top: 2px;
+}
+
+.dq-summary-row {
+    flex-direction: row;
+    margin-bottom: 10px;
+}
+
+.dq-summary-card {
+    flex-grow: 1;
+    padding: 6px 8px;
+    align-items: center;
+    justify-content: center;
+}
+
+.dq-summary-lbl {
+    font-size: 9px;
+    -unity-font-style: bold;
+    color: #ABA3BD;
+    letter-spacing: 0.8px;
+}
+
+.dq-summary-val {
+    font-size: 14px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    margin-top: 2px;
+}
+
+.dq-scores-scroll {
+    flex-grow: 1;
+    background-color: #0E0A16;
+    border-width: 1px;
+    border-color: #5E4114;
+    border-radius: 3px;
+    padding: 4px;
+    margin-bottom: 10px;
+}
+
+.dq-score-row {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 35px;
+    padding: 4px 8px;
+    margin-bottom: 4px;
+}
+
+.dq-score-row-name {
+    width: 185px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    overflow: hidden;
+}
+
+.dq-score-row-pts {
+    width: 82px;
+    font-size: 11px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-right;
+    color: #ABA3BD;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+}
+
+.dq-score-play-btn {
+    width: 62px;
+    height: 24px;
+}
+
+.dq-scores-footer {
+    flex-direction: row;
+}
+
+.dq-scores-reset-btn {
+    width: 164px;
+    height: 36px;
+    margin-right: 10px;
+}
+
+.dq-scores-close-btn {
+    flex-grow: 1;
+    height: 36px;
+}
+
+/* ── Fila de utilidades compactas (Deshacer / Pista / Velocidad) ── */
+.dq-util-row {
+    flex-direction: row;
+    margin-top: 5px;
+}
+
+.dq-util-btn {
+    flex-grow: 1;
+    height: 25px;
+    padding-left: 4px;
+    padding-right: 4px;
+}
+
+.dq-util-label {
+    font-size: 10px;
+    -unity-font-style: bold;
+    color: #F2E8D1;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+    -unity-text-align: middle-center;
+}
+
+/* ── Barra de cuenta regresiva de victoria ── */
+.dq-countdown-wrap {
+    width: 100%;
+    flex-direction: row;
+    align-items: center;
+    margin-top: 5px;
+}
+
+.dq-countdown-track {
+    flex-grow: 1;
+    height: 6px;
+    background-color: #0D0A15;
+    border-width: 1px;
+    border-color: #5E4114;
+    border-radius: 2px;
+    overflow: hidden;
+    margin-right: 6px;
+}
+
+.dq-countdown-fill {
+    height: 100%;
+    width: 100%;
+    background-color: #FACC4C;
+}
+
+.dq-countdown-pause-btn {
+    height: 20px;
+    padding-left: 6px;
+    padding-right: 6px;
+}
+
+/* ── Toast superior derecho ── */
+.dq-toast-layer {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+    align-items: flex-end;
+}
+
+.dq-toast {
+    padding: 6px 14px;
+    opacity: 0;
+    translate: 0 -10px;
+    transition-property: opacity, translate;
+    transition-duration: 0.2s;
+    transition-timing-function: ease-out;
+}
+
+.dq-toast.dq-toast-show {
+    opacity: 1;
+    translate: 0 0;
+}
+
+.dq-toast-label {
+    font-size: 11px;
+    -unity-font-style: bold;
+    color: #FACC4C;
+    text-shadow: 1px 1px 0px rgba(8, 5, 16, 0.95);
+}
+
+/* ── Cortina arcana de transición entre niveles ── */
+.dq-fade-curtain {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background-color: #090612;
+    opacity: 0;
+}

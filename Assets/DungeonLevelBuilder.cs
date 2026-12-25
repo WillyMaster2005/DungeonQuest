@@ -38,7 +38,11 @@ public class DungeonLevelBuilder : MonoBehaviour
     private Sprite chestClosedSprite;
     private Sprite[] chestOpenFrames;
     private Sprite[] playerIdleFrames;
+    private Sprite[] playerIdleSideFrames;
+    private Sprite[] playerIdleUpFrames;
     private Sprite[] playerWalkFrames;
+    private Sprite[] playerWalkSideFrames;
+    private Sprite[] playerWalkUpFrames;
 
     private void Awake()
     {
@@ -227,14 +231,20 @@ public class DungeonLevelBuilder : MonoBehaviour
                 AddPointLight2D(gameController.unit.gameObject, new Color(1.0f, 0.90f, 0.65f), 0.90f, 3.8f, 0.55f, 4.6f, 0.12f);
                 AddDropShadow(gameController.unit.gameObject, new Vector3(0f, -0.03f, 0f), new Vector3(0.32f, 0.14f, 1f), 9);
 
-                // Configurar animador del mago
+                // Configurar animador del mago en las 4 direcciones
                 SpriteAnimator wizAnim = gameController.unit.GetComponent<SpriteAnimator>();
                 if (wizAnim == null) wizAnim = gameController.unit.gameObject.AddComponent<SpriteAnimator>();
                 if (playerIdleFrames != null && playerWalkFrames != null)
                 {
                     wizAnim.SetupPlayerAnimations(
-                        playerIdleFrames, playerIdleFrames, playerIdleFrames,
-                        playerWalkFrames, playerWalkFrames, playerWalkFrames,
+                        playerIdleFrames,
+                        playerIdleSideFrames ?? playerIdleFrames,
+                        playerIdleSideFrames ?? playerIdleFrames,
+                        playerIdleUpFrames   ?? playerIdleFrames,
+                        playerWalkFrames,
+                        playerWalkSideFrames ?? playerWalkFrames,
+                        playerWalkSideFrames ?? playerWalkFrames,
+                        playerWalkUpFrames   ?? playerWalkFrames,
                         0.15f
                     );
                 }
@@ -791,14 +801,15 @@ public class DungeonLevelBuilder : MonoBehaviour
         d.wallColor    = new Color(0.48f, 0.32f, 0.24f);
         d.lavaColor    = new Color(1.00f, 0.32f, 0.00f);
 
+        // Curvas amplias (2-3 celdas) para guiar al mago con comodidad sin atascarse
         var w = new List<Vector2Int>();
-        for (int x = 0; x <= 9; x++)  w.Add(new Vector2Int(x, 8));
-        for (int x = 2; x <= 11; x++) w.Add(new Vector2Int(x, 6));
-        for (int x = 0; x <= 9; x++)  w.Add(new Vector2Int(x, 4));
-        for (int x = 2; x <= 11; x++) w.Add(new Vector2Int(x, 2));
+        for (int x = 0; x <= 8; x++)  w.Add(new Vector2Int(x, 8));
+        for (int x = 3; x <= 11; x++) w.Add(new Vector2Int(x, 6));
+        for (int x = 0; x <= 8; x++)  w.Add(new Vector2Int(x, 4));
+        for (int x = 3; x <= 11; x++) w.Add(new Vector2Int(x, 2));
 
         d.walls = w.ToArray();
-        // Lava en esquinas falsas y bordes, dejando SIEMPRE libre el pasillo principal
+        // Lava en bordes y esquinas alejadas de los giros principales
         d.lava = new Vector2Int[]
         {
             new Vector2Int(5, 11), new Vector2Int(9, 11),
@@ -1173,8 +1184,18 @@ public class DungeonLevelBuilder : MonoBehaviour
             chestOpenFrames   = chest;
         }
 
-        if (playerIdleFrames == null) playerIdleFrames = MakePlayerIdleFrames();
-        if (playerWalkFrames == null) playerWalkFrames  = MakePlayerWalkFrames();
+        if (playerIdleFrames == null)
+        {
+            playerIdleFrames     = SlicePlayerRow(0, false);
+            playerIdleSideFrames = SlicePlayerRow(1, false);
+            playerIdleUpFrames   = SlicePlayerRow(2, false);
+        }
+        if (playerWalkFrames == null)
+        {
+            playerWalkFrames     = SlicePlayerRow(3, true);
+            playerWalkSideFrames = SlicePlayerRow(4, true);
+            playerWalkUpFrames   = SlicePlayerRow(5, true);
+        }
     }
 
     private void AddPointLight2D(GameObject targetObj, Color color, float intensity, float outerRadius, float falloff, float pulseSpeed = 3.2f, float pulseAmp = 0.12f)
@@ -2109,41 +2130,7 @@ public class DungeonLevelBuilder : MonoBehaviour
     }
 
     // â”€â”€ MAGO: sprite procedimentales (idle y walk) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-    private Sprite[] MakePlayerIdleFrames()
-    {
-        // Intentar cargar el spritesheet de Mystic Woods
-        Texture2D playerTex = Resources.Load<Texture2D>("utiliza/mystic_woods/sprites/characters/player");
-        if (playerTex == null)
-        {
-            Sprite sp = Resources.Load<Sprite>("utiliza/mystic_woods/sprites/characters/player");
-            if (sp != null) playerTex = sp.texture;
-        }
-
-        if (playerTex != null)
-        {
-            // Leer via RenderTexture
-            RenderTexture rt = RenderTexture.GetTemporary(playerTex.width, playerTex.height, 0, RenderTextureFormat.ARGB32);
-            Graphics.Blit(playerTex, rt);
-            RenderTexture prev = RenderTexture.active;
-            RenderTexture.active = rt;
-            Texture2D readable = new Texture2D(playerTex.width, playerTex.height, TextureFormat.ARGB32, false);
-            readable.ReadPixels(new Rect(0, 0, playerTex.width, playerTex.height), 0, 0);
-            readable.Apply();
-            RenderTexture.active = prev;
-            RenderTexture.ReleaseTemporary(rt);
-
-            // Mantener frames a 48x48 nativos para maxima definicion pixel art
-            var frames = SliceRowAndResize(readable, 0, 48, 48, 6, 48, 48, new Vector2(0.5f, 0.15f));
-            if (frames != null && frames.Length > 0) return frames;
-        }
-
-        // Fallback: 4 frames procedimentales del mago
-        Sprite[] idle = new Sprite[4];
-        for (int f = 0; f < 4; f++) idle[f] = MakeWizardSprite(false, f);
-        return idle;
-    }
-
-    private Sprite[] MakePlayerWalkFrames()
+    private Sprite[] SlicePlayerRow(int rowFromTop, bool walkingFallback)
     {
         Texture2D playerTex = Resources.Load<Texture2D>("utiliza/mystic_woods/sprites/characters/player");
         if (playerTex == null)
@@ -2164,17 +2151,20 @@ public class DungeonLevelBuilder : MonoBehaviour
             RenderTexture.active = prev;
             RenderTexture.ReleaseTemporary(rt);
 
-            // Fila 3 = walk down
-            // Mantener frames a 48x48 nativos para maxima definicion pixel art
-            var frames = SliceRowAndResize(readable, 3, 48, 48, 6, 48, 48, new Vector2(0.5f, 0.15f));
+            // 48x48 nativos: [0-2] idle (abajo/derecha/arriba), [3-5] walk (abajo/derecha/arriba)
+            var frames = SliceRowAndResize(readable, rowFromTop, 48, 48, 6, 48, 48, new Vector2(0.5f, 0.15f));
+            Object.Destroy(readable);
             if (frames != null && frames.Length > 0) return frames;
         }
 
-        // Fallback procedural
-        Sprite[] walk = new Sprite[4];
-        for (int f = 0; f < 4; f++) walk[f] = MakeWizardSprite(true, f);
-        return walk;
+        Sprite[] fallback = new Sprite[4];
+        for (int f = 0; f < 4; f++) fallback[f] = MakeWizardSprite(walkingFallback, f);
+        return fallback;
     }
+
+    private Sprite[] MakePlayerIdleFrames() => SlicePlayerRow(0, false);
+
+    private Sprite[] MakePlayerWalkFrames() => SlicePlayerRow(3, true);
 
     private Sprite MakeWizardSprite(bool walking, int frame)
     {
